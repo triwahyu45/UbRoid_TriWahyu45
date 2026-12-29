@@ -1,136 +1,313 @@
 #!/usr/bin/env python3
-import gi
-gi.require_version('Gtk', '3.0')
-from gi.repository import Gtk, Gdk
-
-from _ubroid_gtk import use_rgba_visual
-import subprocess
+"""In-Ubuntu Wi-Fi Picker backed by Termux root bridge (Android 16 cmd wifi)."""
+import base64
+import json
 import os
+import re
+import subprocess
+import gi
 
-def get_cmd(cmd):
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gtk, Gdk, GLib
+from _ubroid_gtk import apply_rgba
+
+STATE_FILE = "/tmp/ubroid_android_state.json"
+SCAN_FILE = "/tmp/ubroid_wifi_scan.txt"
+SAVED_FILE = "/tmp/ubroid_wifi_saved.txt"
+CMD_FILE = "/sdcard/.ubroid_android_cmd"
+
+
+def read_text(path):
     try:
-        return subprocess.check_output(cmd, shell=True, stderr=subprocess.DEVNULL, timeout=2).decode().strip()
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read()
     except Exception:
         return ""
 
+
+def read_state():
+    try:
+        return json.loads(read_text(STATE_FILE) or "{}")
+    except Exception:
+        return {}
+
+
+def send_cmd(cmd):
+    try:
+        with open(CMD_FILE, "a", encoding="utf-8") as f:
+            f.write(cmd + "\n")
+    except Exception:
+        pass
+
+
+def parse_saved():
+    saved = {}
+    for line in read_text(SAVED_FILE).splitlines()[1:]:
+        parts = line.strip().split()
+        if len(parts) >= 3 and parts[0].isdigit():
+            sec = parts[-1].lower().rstrip("^")
+            ssid = " ".join(parts[1:-1]).strip()
+            if ssid:
+                saved[ssid] = sec
+    return saved
+
+
+def parse_scans():
+    nets = {}
+    for line in read_text(SCAN_FILE).splitlines()[1:]:
+        m = re.match(r"\s*([0-9a-fA-F:]{17})\s+(\d+)\s+(-?\d+)\s+\S+\s+(.+?)\s+(\[.*\])\s*$", line)
+        if not m:
+            continue
+        _bssid, _freq, rssi_s, ssid, flags = m.groups()
+        ssid = ssid.strip()
+        if not ssid or ssid == "<unknown ssid>":
+            continue
+        rssi = int(rssi_s)
+        f = flags.upper()
+        if "SAE" in f or "WPA3" in f:
+            sec = "wpa3"
+        elif "WPA2" in f or "RSN" in f or "WPA-" in f:
+            sec = "wpa2"
+        elif "OWE" in f:
+            sec = "owe"
+        elif "WEP" in f:
+            sec = "wep"
+        else:
+            sec = "open"
+        if ssid not in nets or rssi > nets[ssid][0]:
+            nets[ssid] = (rssi, sec)
+    return sorted(((ssid, r, s) for ssid, (r, s) in nets.items()), key=lambda x: x[1], reverse=True)
+
+
 class WifiDialog(Gtk.Window):
     def __init__(self):
-        super().__init__(title="Status Wi-Fi")
-        use_rgba_visual(self)
+        super().__init__(title="Wi-Fi Ubuntu")
+        apply_rgba(self)
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.set_decorated(False)
         self.set_resizable(False)
-        self.set_border_width(12)
-        self.set_position(Gtk.WindowPosition.CENTER)
         self.set_keep_above(True)
+        self.set_border_width(14)
+        self.set_default_size(430, 480)
+        self.connect("key-press-event", self.on_key)
 
-        self.connect("key-press-event", lambda w, e: self.close_win() if e.keyval == Gdk.KEY_Escape else False)
-        self.connect("focus-out-event", lambda w, e: self.close_win())
+        self.apply_css()
+        self.selected = None
+        self.saved = {}
 
-        css = b'''
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        self.add(root)
+
+        # Header
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        title = Gtk.Label(label="<b>Wi-Fi (Langsung di Ubuntu)</b>", use_markup=True, xalign=0)
+        title.get_style_context().add_class("title")
+        hdr.pack_start(title, True, True, 0)
+
+        btn_close = Gtk.Button(label="✕")
+        btn_close.get_style_context().add_class("pill")
+        btn_close.connect("clicked", lambda *_: Gtk.main_quit())
+        hdr.pack_end(btn_close, False, False, 0)
+        root.pack_start(hdr, False, False, 0)
+
+        # Status card
+        self.lbl_status = Gtk.Label(xalign=0)
+        self.lbl_status.set_line_wrap(True)
+        stat_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        stat_box.get_style_context().add_class("card")
+        stat_box.pack_start(self.lbl_status, False, False, 0)
+
+        act_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_toggle = Gtk.Button(label="Toggle ON/OFF")
+        btn_toggle.get_style_context().add_class("btn")
+        btn_toggle.connect("clicked", self.on_toggle)
+        btn_scan = Gtk.Button(label="Scan Ulang")
+        btn_scan.get_style_context().add_class("btn-accent")
+        btn_scan.connect("clicked", self.on_scan)
+        act_row.pack_start(btn_toggle, True, True, 0)
+        act_row.pack_start(btn_scan, True, True, 0)
+        stat_box.pack_start(act_row, False, False, 0)
+        root.pack_start(stat_box, False, False, 0)
+
+        # Network list
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(210)
+        self.listbox = Gtk.ListBox()
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.connect("row-selected", self.on_row_selected)
+        scroll.add(self.listbox)
+        root.pack_start(scroll, True, True, 0)
+
+        # Connect box
+        conn_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        conn_box.get_style_context().add_class("card")
+        self.lbl_sel = Gtk.Label(label="Pilih jaringan Wi-Fi di atas", xalign=0)
+        self.lbl_sel.get_style_context().add_class("dim")
+        conn_box.pack_start(self.lbl_sel, False, False, 0)
+
+        self.entry_pw = Gtk.Entry()
+        self.entry_pw.set_visibility(False)
+        self.entry_pw.set_placeholder_text("Password Wi-Fi (kosongkan jika open/tersimpan)")
+        conn_box.pack_start(self.entry_pw, False, False, 0)
+
+        c_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_conn = Gtk.Button(label="Sambungkan")
+        self.btn_conn.get_style_context().add_class("btn-accent")
+        self.btn_conn.set_sensitive(False)
+        self.btn_conn.connect("clicked", self.on_connect)
+        btn_android = Gtk.Button(label="Setelan Android")
+        btn_android.get_style_context().add_class("btn")
+        btn_android.connect("clicked", self.on_android)
+        c_row.pack_start(self.btn_conn, True, True, 0)
+        c_row.pack_start(btn_android, False, False, 0)
+        conn_box.pack_start(c_row, False, False, 0)
+        root.pack_start(conn_box, False, False, 0)
+
+        send_cmd("wifi_scan")
+        self.refresh()
+        GLib.timeout_add(1600, self.refresh)
+
+    def refresh(self):
+        st = read_state()
+        on = bool(st.get("wifi_on", True))
+        ssid = st.get("ssid") or ("Aktif" if on else "Mati")
+        ip = st.get("ip") or "—"
+        rssi = st.get("rssi") or "—"
+        self.lbl_status.set_markup(
+            f"Status: <b>{'ON' if on else 'OFF'}</b>  |  SSID: <b>{GLib.markup_escape_text(ssid)}</b>\n"
+            f"IP: {GLib.markup_escape_text(ip)}  |  Sinyal: {GLib.markup_escape_text(rssi)}"
+        )
+
+        self.saved = parse_saved()
+        scans = parse_scans()
+        cur_ssid = self.selected[0] if self.selected else None
+        for child in self.listbox.get_children():
+            self.listbox.remove(child)
+
+        if not scans:
+            row = Gtk.ListBoxRow()
+            lbl = Gtk.Label(label="Memindai jaringan Wi-Fi...", xalign=0)
+            lbl.set_margin_top(8)
+            lbl.set_margin_bottom(8)
+            lbl.set_margin_start(8)
+            row.add(lbl)
+            row.set_selectable(False)
+            self.listbox.add(row)
+        else:
+            for net_ssid, net_rssi, net_sec in scans:
+                tag = " • tersimpan" if net_ssid in self.saved else ""
+                row = Gtk.ListBoxRow()
+                row._net = (net_ssid, net_sec)
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                box.set_margin_top(6)
+                box.set_margin_bottom(6)
+                box.set_margin_start(8)
+                box.set_margin_end(8)
+                l1 = Gtk.Label(label=f"<b>{GLib.markup_escape_text(net_ssid)}</b>{tag}", use_markup=True, xalign=0)
+                l2 = Gtk.Label(label=f"{net_sec.upper()}  {net_rssi} dBm", xalign=1)
+                l2.get_style_context().add_class("dim")
+                box.pack_start(l1, True, True, 0)
+                box.pack_end(l2, False, False, 0)
+                row.add(box)
+                self.listbox.add(row)
+                if cur_ssid == net_ssid:
+                    self.listbox.select_row(row)
+
+        self.listbox.show_all()
+        return True
+
+    def on_row_selected(self, _lb, row):
+        if not row or not hasattr(row, "_net"):
+            return
+        ssid, sec = row._net
+        self.selected = (ssid, sec)
+        is_saved = ssid in self.saved
+        self.lbl_sel.set_text(f"Terpilih: {ssid} ({sec.upper()}{' • tersimpan' if is_saved else ''})")
+        self.entry_pw.set_sensitive(sec not in ("open", "owe"))
+        self.btn_conn.set_sensitive(True)
+
+    def on_toggle(self, _btn):
+        send_cmd("wifi_toggle")
+        GLib.timeout_add(900, lambda: (send_cmd("wifi_scan"), False)[1])
+
+    def on_scan(self, _btn):
+        send_cmd("wifi_scan")
+        self.lbl_sel.set_text("Memindai ulang...")
+
+    def on_connect(self, _btn):
+        if not self.selected:
+            return
+        ssid, sec = self.selected
+        pw = self.entry_pw.get_text()
+        payload = {"ssid": ssid, "sec": sec, "pw": pw}
+        b64 = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("ascii")
+        send_cmd(f"wifi_connect_b64:{b64}")
+        self.lbl_sel.set_text(f"Menyambungkan ke {ssid}...")
+        self.entry_pw.set_text("")
+
+    def on_android(self, _btn):
+        send_cmd("unlock_kiosk")
+        send_cmd("open_action:android.settings.WIFI_SETTINGS")
+        Gtk.main_quit()
+
+    def on_key(self, _w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            Gtk.main_quit()
+
+    def apply_css(self):
+        css = b"""
         window {
-            background-color: #222222;
-            border: 1px solid #444444;
-            border-radius: 12px;
-            color: #ffffff;
+            background-color: rgba(28, 24, 34, 0.96);
+            border: 1px solid rgba(255, 255, 255, 0.16);
+            border-radius: 14px;
+            color: #f5f5f7;
             font-family: 'Ubuntu', sans-serif;
         }
-        .title {
-            font-size: 13pt;
-            font-weight: 700;
-            color: #ffffff;
-        }
+        .title { font-size: 12pt; color: #ffffff; }
+        .dim { color: #b0b0be; font-size: 9pt; }
         .card {
-            background-color: #2c2c2c;
-            border: 1px solid #3c3c3c;
-            border-radius: 8px;
+            background-color: rgba(255, 255, 255, 0.06);
+            border: 1px solid rgba(255, 255, 255, 0.10);
+            border-radius: 10px;
             padding: 10px;
         }
-        .btn-orange {
-            background-color: #e95420;
-            color: #ffffff;
+        .btn, .btn-accent, .pill {
             border: none;
-            border-radius: 6px;
-            padding: 8px 14px;
+            border-radius: 8px;
+            padding: 6px 12px;
             font-weight: 700;
-        }
-        .btn-orange:hover {
-            background-color: #ff6b3b;
-        }
-        .btn-gray {
-            background-color: #383838;
             color: #ffffff;
-            border: none;
-            border-radius: 6px;
-            padding: 8px 14px;
-            font-weight: 700;
+            background-color: #3a3542;
         }
-        .btn-gray:hover {
-            background-color: #484848;
+        .btn:hover, .pill:hover { background-color: #4d4658; }
+        .btn-accent { background-color: #e95420; }
+        .btn-accent:hover { background-color: #ff6933; }
+        list, row {
+            background-color: transparent;
+            color: #f5f5f7;
+            border-radius: 8px;
         }
-        '''
-        provider = Gtk.CssProvider()
-        provider.load_from_data(css)
-        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-
-        main_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.add(main_box)
-
-        lbl_title = Gtk.Label(label="<b>📶 Status Jaringan Wi-Fi</b>", use_markup=True, xalign=0)
-        lbl_title.get_style_context().add_class("title")
-        main_box.pack_start(lbl_title, False, False, 0)
-
-        wifi_raw = get_cmd('adb -s 127.0.0.1:5555 shell dumpsys wifi | grep -m1 "mWifiInfo"')
-        ssid = "Tidak Terhubung"
-        if 'SSID: "' in wifi_raw:
-            ssid = wifi_raw.split('SSID: "')[1].split('"')[0]
-        rssi = "-50 dBm"
-        if "RSSI: " in wifi_raw:
-            try:
-                rssi = wifi_raw.split("RSSI: ")[1].split(",")[0].strip() + " dBm"
-            except Exception:
-                pass
-        ip = (
-            get_cmd("adb -s 127.0.0.1:5555 shell ip route get 1.1.1.1 2>/dev/null | grep -o 'src [0-9.]*' | awk '{print $2}'")
-            or get_cmd("ip route get 1.1.1.1 2>/dev/null | grep -o 'src [0-9.]*' | awk '{print $2}'")
-            or "Tidak tersedia"
+        row:selected {
+            background-color: rgba(233, 84, 32, 0.35);
+        }
+        entry {
+            background-color: rgba(0, 0, 0, 0.32);
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            border-radius: 8px;
+            padding: 6px 10px;
+        }
+        """
+        prov = Gtk.CssProvider()
+        prov.load_from_data(css)
+        Gtk.StyleContext.add_provider_for_screen(
+            Gdk.Screen.get_default(), prov, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
         )
 
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        card.get_style_context().add_class("card")
-        
-        txt = (
-            f"<b>SSID Jaringan:</b> <big><b>{ssid}</b></big>\n"
-            f"<b>Status:</b> Terhubung\n"
-            f"<b>Alamat IP:</b> {ip}\n"
-            f"<b>Kekuatan Sinyal:</b> {rssi}"
-        )
-        lbl_detail = Gtk.Label(label=txt, use_markup=True, xalign=0)
-        card.pack_start(lbl_detail, True, True, 0)
-        main_box.pack_start(card, True, True, 0)
-
-        btn_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        btn_settings = Gtk.Button(label="Buka Pengaturan Android")
-        btn_settings.get_style_context().add_class("btn-orange")
-        btn_settings.connect("clicked", lambda b: (self.launch_settings(), self.close_win()))
-
-        btn_close = Gtk.Button(label="Tutup")
-        btn_close.get_style_context().add_class("btn-gray")
-        btn_close.connect("clicked", lambda b: self.close_win())
-
-        btn_box.pack_start(btn_settings, True, True, 0)
-        btn_box.pack_start(btn_close, False, False, 0)
-        main_box.pack_end(btn_box, False, False, 0)
-
-    def launch_settings(self):
-        subprocess.Popen(["adb", "-s", "127.0.0.1:5555", "shell", "am", "start", "-a", "android.settings.WIFI_SETTINGS"])
-
-    def close_win(self):
-        self.destroy()
-        Gtk.main_quit()
 
 if __name__ == "__main__":
     win = WifiDialog()
-    win.set_default_size(320, 220)
+    win.set_position(Gtk.WindowPosition.CENTER)
     win.show_all()
     Gtk.main()
