@@ -149,7 +149,7 @@ fi
                 MODE="$(cat "$TM_FILE" 2>/dev/null | tr -d " \r\n")"
                 rm -f "$TM_FILE" 2>/dev/null || true
                 if [ "$MODE" = "touchpad" ]; then
-                    /system/bin/am broadcast --user 0 -a com.termux.x11.CHANGE_PREFERENCE -p com.termux.x11 --es touchMode "Simulated touchpad" >/dev/null 2>&1 || true
+                    /system/bin/am broadcast --user 0 -a com.termux.x11.CHANGE_PREFERENCE -p com.termux.x11 --es touchMode "Trackpad" >/dev/null 2>&1 || true
                 elif [ "$MODE" = "direct" ]; then
                     /system/bin/am broadcast --user 0 -a com.termux.x11.CHANGE_PREFERENCE -p com.termux.x11 --es touchMode "Direct touch" >/dev/null 2>&1 || true
                 fi
