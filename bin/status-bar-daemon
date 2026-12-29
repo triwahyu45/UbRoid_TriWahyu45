@@ -10,6 +10,40 @@ def get_cmd(cmd):
         return ""
 
 import json
+import fcntl
+
+def get_sysfs_battery():
+    for d in ("/sys/class/power_supply/bms", "/sys/class/power_supply/battery"):
+        cap = None
+        charging = False
+        temp_c = "32°C"
+        volt_v = "4.0V"
+        try:
+            with open(f"{d}/capacity") as f:
+                cap = int(f.read().strip())
+        except Exception:
+            continue
+        try:
+            with open(f"{d}/status") as f:
+                st = f.read().strip().lower()
+                charging = ("charg" in st and "discharg" not in st)
+        except Exception:
+            pass
+        try:
+            with open(f"{d}/temp") as f:
+                t = float(f.read().strip())
+                temp_c = f"{(t / 10.0 if t > 100 else t):.1f}°C"
+        except Exception:
+            pass
+        try:
+            with open(f"{d}/voltage_now") as f:
+                v = float(f.read().strip())
+                volt_v = f"{(v / 1e6 if v > 10000 else v / 1000.0):.2f}V"
+        except Exception:
+            pass
+        if cap is not None:
+            return cap, charging, temp_c, volt_v
+    return None
 
 def get_battery_data():
     # Priority 1: Check ADB if connected
@@ -59,6 +93,11 @@ def get_battery_data():
         return lvl, chg, t_str, v_str
     except Exception:
         pass
+
+    # Priority 2.5: Native Linux sysfs battery (root chroot, zero ADB overhead)
+    sysfs_bat = get_sysfs_battery()
+    if sysfs_bat is not None:
+        return sysfs_bat
 
     # Priority 3: Retain last known percentage if available
     fallback_lvl = 50
@@ -121,7 +160,6 @@ def update_status():
 Version=1.0
 Type=Application
 Name=Status Baterai
-Comment={bolt}Baterai: {level}% ({status_label}) | Suhu: {temp_c} | Voltase: {volt_v} (Klik untuk info detail)
 Exec=/usr/local/bin/dialog-battery
 Icon=/tmp/battery_live.svg
 Terminal=false
@@ -157,14 +195,13 @@ Categories=Utility;
     else:
         wifi_icon = "network-wireless-signal-weak-symbolic"
 
-    ip_addr = "192.168.1.100"
+    ip_addr = get_cmd("ip route get 1.1.1.1 2>/dev/null | grep -o 'src [0-9.]*' | awk '{print $2}'") or "—"
 
     wifi_desktop = f"{home}/.config/xfce4/panel/launcher-41/wifi.desktop"
     wifi_content = f"""[Desktop Entry]
 Version=1.0
 Type=Application
 Name=Status Wi-Fi
-Comment=Wi-Fi: Terhubung ke {ssid} ({rssi_str}) | IP: {ip_addr} (Klik untuk opsi Wi-Fi)
 Exec=/usr/local/bin/dialog-wifi
 Icon={wifi_icon}
 Terminal=false
@@ -187,7 +224,6 @@ Categories=Network;
 Version=1.0
 Type=Application
 Name=Status Bluetooth
-Comment=Bluetooth: {bt_status} | Perangkat: {bt_name} (Klik untuk pengaturan Bluetooth)
 Exec=/usr/local/bin/dialog-bluetooth
 Icon={bt_icon}
 Terminal=false
@@ -225,7 +261,6 @@ Categories=HardwareSettings;
 Version=1.0
 Type=Application
 Name=Kontrol Volume
-Comment=Volume: {vol_int}% {'(Mute)' if is_muted else ''} (Klik untuk ubah volume)
 Exec=/usr/local/bin/dialog-volume
 Icon={vol_icon}
 Terminal=false
@@ -243,6 +278,11 @@ Categories=AudioVideo;
         subprocess.Popen("DISPLAY=:0 nohup xfdesktop >/dev/null 2>&1 &", shell=True)
 
 if __name__ == "__main__":
+    _lock_fh = open("/tmp/status_bar_daemon.lock", "w")
+    try:
+        fcntl.flock(_lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(0)
     while True:
         try:
             update_status()

@@ -79,7 +79,7 @@ class UbRoidAboutDialog(Gtk.Window):
             ("🖥️ Lingkungan", "<b>XFCE4 Ubuntu Yaru Desktop</b>"),
             ("📊 Resolusi Layar", f"<b>{res_w} x {res_h} px</b> (DPI {density})"),
             ("🧠 Alokasi Memori", f"<b>{ram_info}</b>"),
-            ("🛡️ Integrasi", "<b>PRoot Linux + Termux-X11</b>"),
+            ("🛡️ Integrasi", "<b>PRoot Linux + Termux-X11</b>" if os.environ.get("PROOT_TMP_DIR") else "<b>Native Chroot Linux + Termux-X11</b>"),
             ("⚡ Dedicated Mode", "<b>ADB App Suspend (Anti-Lag)</b>"),
             ("👨‍💻 Pengembang", "<b>Tri Wahyu Handoyo (DetronicsID)</b>"),
         ]
