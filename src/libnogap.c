@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <glib.h>
@@ -270,8 +271,12 @@ void gtk_window_move(GtkWindow *window, gint x, gint y) {
     if (y > 400 && xfce_panel_id(GTK_WIDGET(window)) == 2) {
         GdkScreen *scr = gtk_window_get_screen(window);
         int screen_h = scr ? gdk_screen_get_height(scr) : 711;
-        if (y >= screen_h - 65 && y <= screen_h - 35)
-            y = screen_h - 47 - 16;
+        int dock_h = gtk_widget_get_allocated_height(GTK_WIDGET(window));
+        if (dock_h < 32 || dock_h > 120) dock_h = 54;
+        const char *gap_env = getenv("UBROID_DOCK_GAP");
+        int gap = gap_env ? atoi(gap_env) : 28;
+        if (y >= screen_h - dock_h - 16 && y <= screen_h)
+            y = screen_h - dock_h - gap;
     }
 
     if (real_move) real_move(window, x, y);
