@@ -90,7 +90,8 @@ UbRoid_TriWahyu45/
 │   └── panel_launchers/           # Shortcut launchers & icon dock
 ├── scripts/
 │   ├── setup_ubroid.sh            # Script instalasi lengkap dari Termux
-│   ├── launch_ubuntu.sh           # Peluncur sesi Termux -> Termux-X11
+│   ├── launch_ubuntu.sh           # Peluncur sesi Termux -> Termux-X11 (PRoot non-root)
+│   ├── launch_ubuntu_chroot.sh    # Peluncur native Chroot (Root: KernelSU / Magisk)
 │   ├── start_desktop.sh           # Inisialisasi sesi desktop di PRoot
 │   └── shutdown_ubuntu.sh         # Skrip mematikan sesi dengan bersih
 ├── apks/                          # APK pendukung siap install
@@ -357,12 +358,38 @@ UbRoid dilengkapi panduan shortcut interaktif yang selalu muncul di terminal Ter
 | :--- | :--- |
 | **Sistem Operasi** | Ubuntu 24.04.5 LTS (Noble Numbat) |
 | **Desktop Environment** | XFCE 4.18 (Ubuntu Yaru-Dark Custom Theme) |
-| **Mesin Eksekusi** | PRoot Containerization (Non-Root) |
+| **Mesin Eksekusi** | PRoot Containerization (Non-Root) atau Native Chroot (Root via KernelSU / Magisk) |
 | **Display Server** | Termux-X11 Native Surface Buffer |
 | **Audio Server** | PulseAudio TCP Bridge (OpenSL ES Android Speaker) |
 | **Scaling Engine** | Dynamic DPI Detection (`dumpsys display` / Android density) |
 | **Perangkat Teruji** | Redmi Pad 2 (Tablet), Xiaomi POCO F6 (Phone), dll. |
 | **Pengembang & Riset** | **Tri Wahyu Handoyo (DetronicsID)** |
+
+---
+
+## 🔐 Mode Root / Native Chroot (KernelSU / KernelSU-Next / Magisk)
+
+Untuk perangkat yang sudah di-UBL dan di-root (teruji di **Redmi Pad 2 `taiko` / Android 16 / KernelSU-Next v3.4.2**), gunakan peluncur native chroot [`scripts/launch_ubuntu_chroot.sh`](scripts/launch_ubuntu_chroot.sh) agar performa I/O, RAM, dan GUI lebih kencang dibanding PRoot:
+
+```bash
+# Masuk shell CLI native chroot
+bash ~/UbRoid_TriWahyu45/scripts/launch_ubuntu_chroot.sh --cli
+
+# Jalankan desktop XFCE4 native via Termux:X11
+bash ~/UbRoid_TriWahyu45/scripts/launch_ubuntu_chroot.sh
+```
+
+**Checklist izin wajib (HyperOS / Android 14–16):**
+1. Berikan izin Superuser **hanya** kepada **`com.termux`**; biarkan `com.android.shell` tetap **OFF**.
+2. Izin `Termux:X11`: `adb shell pm grant com.termux.x11 android.permission.WRITE_SECURE_SETTINGS`
+3. Izin peluncur APK (`Ubuntu_Launcher.apk`): `adb shell pm grant com.triwahyu.ubuntu com.termux.permission.RUN_COMMAND`
+4. Izin hapus trigger storage (mencegah *relaunch loop*): `adb shell appops set com.termux MANAGE_EXTERNAL_STORAGE allow`
+
+**Catatan teknis penting (sudah ditangani otomatis oleh skrip):**
+- Menggunakan **`su -mm`** (*global mount namespace*) agar bind-mount socket `.X11-unix` dari Termux terlihat di dalam chroot.
+- Menambahkan `/dev/shm` (`tmpfs`, default `512M`) dan membersihkan symlink `.ICEauthority` bekas migrasi PRoot.
+- Menggunakan `pkill -9 -f "^termux-x11"` agar skrip tidak mematikan proses shell dirinya sendiri.
+- Bila aplikasi `xfce4-terminal` gagal terbuka setelah migrasi dari PRoot, hapus wrapper preload lama yang tidak relevan di dalam chroot dan pastikan compositor XFCE (`use_compositing`) dimatikan di perangkat RAM 4 GB.
 
 ---
 
