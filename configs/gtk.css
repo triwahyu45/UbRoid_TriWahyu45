@@ -30,22 +30,28 @@ scrollbar slider:active {
     background-color: #00f0ff;
 }
 
-/* Floating Rounded Dock */
-.ubroid-dock,
-window.ubroid-dock,
-.xfce4-panel.ubroid-dock {
-    border-radius: 10px;
-    background-color: rgba(24, 24, 24, 0.94);
+/* Rounded panel surface (requires xfwm4 use_compositing=true) */
+.xfce4-panel {
+    border-radius: 18px;
     border: 1px solid rgba(255, 255, 255, 0.16);
-    padding: 2px 6px;
 }
 
-.ubroid-dock button {
-    border-radius: 6px;
+/* Top bar stays flat edge-to-edge */
+.xfce4-panel.horizontal#panel-1,
+#panel-1.xfce4-panel {
+    border-radius: 0px;
+    border-top: none;
+    border-left: none;
+    border-right: none;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.ubroid-dock button:hover {
-    background-color: rgba(255, 255, 255, 0.14);
+/* Hover glow for dock icons */
+.xfce4-panel button {
+    border-radius: 12px;
+}
+.xfce4-panel button:hover {
+    background-color: rgba(233, 84, 32, 0.28);
 }
 
 /* Desktop Icon Labels - Bold, Sharp & Drop Shadowed */

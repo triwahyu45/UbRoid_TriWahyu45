@@ -1,0 +1,33 @@
+#!/bin/bash
+# Keeps XFCE bottom dock (panel-2) floating above the bottom edge (pure X11/wmctrl, zero LD_PRELOAD)
+export DISPLAY="${DISPLAY:-:0}"
+GAP="${UBROID_DOCK_GAP:-18}"
+
+LOCK="/tmp/ubroid_float_dock.pid"
+if [ -f "$LOCK" ] && kill -0 "$(cat "$LOCK" 2>/dev/null)" 2>/dev/null; then
+    exit 0
+fi
+echo $$ > "$LOCK"
+
+while true; do
+    SCR_LINE="$(xrandr 2>/dev/null | grep -oE 'current [0-9]+ x [0-9]+' | head -n1)"
+    SCR_W="$(echo "$SCR_LINE" | awk '{print $2}')"
+    SCR_H="$(echo "$SCR_LINE" | awk '{print $4}')"
+    if [ -n "$SCR_W" ] && [ -n "$SCR_H" ]; then
+        LINE="$(wmctrl -lG 2>/dev/null | awk 'tolower($0) ~ /xfce4-panel/ && $4 > 200 {print}' | tail -n1)"
+        if [ -n "$LINE" ]; then
+            ID="$(echo "$LINE" | awk '{print $1}')"
+            CUR_Y="$(echo "$LINE" | awk '{print $4}')"
+            W="$(echo "$LINE" | awk '{print $5}')"
+            H="$(echo "$LINE" | awk '{print $6}')"
+            if [ -n "$W" ] && [ "$W" -gt 100 ] 2>/dev/null; then
+                TARGET_X=$(( (SCR_W - W) / 2 ))
+                TARGET_Y=$(( SCR_H - H - GAP ))
+                if [ "$CUR_Y" -gt "$((TARGET_Y + 2))" ] || [ "$CUR_Y" -lt "$((TARGET_Y - 2))" ]; then
+                    wmctrl -i -r "$ID" -e "0,$TARGET_X,$TARGET_Y,-1,-1" 2>/dev/null || true
+                fi
+            fi
+        fi
+    fi
+    sleep 1.0
+done
