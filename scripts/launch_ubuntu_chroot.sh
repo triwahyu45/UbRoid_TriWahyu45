@@ -31,7 +31,6 @@ if ! command -v su >/dev/null 2>&1; then
     exit 1
 fi
 
-# Verifikasi rootfs ada
 if ! su -mm -c "[ -d '$UBUNTU_ROOT/bin' ]"; then
     echo "[!] Rootfs Ubuntu tidak ditemukan di $UBUNTU_ROOT" >&2
     exit 1
@@ -55,7 +54,6 @@ if [ ! -s "\$UB/etc/resolv.conf" ] || [ -L "\$UB/etc/resolv.conf" ]; then
     rm -f "\$UB/etc/resolv.conf"
     printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\n' > "\$UB/etc/resolv.conf"
 fi
-# Hapus symlink .ICEauthority bekas migrasi PRoot agar xfce4-session tidak gagal start
 if [ -L "\$UB/root/.ICEauthority" ]; then
     rm -f "\$UB/root/.ICEauthority"
 fi
@@ -76,10 +74,9 @@ exec /system/bin/chroot '$UBUNTU_ROOT' /usr/bin/env -i \
     /bin/bash -l"
 fi
 
-# --- Mode GUI (Termux:X11 + XFCE4) ---
+# --- Mode GUI (Termux:X11 + XFCE4 + PulseAudio + Touch/Touchpad Bridge) ---
 echo "=== UBUNTU CHROOT LAUNCH $(date) ===" > "$LOG"
 
-# Cegah overlap peluncuran (misal dari trigger apk berulang)
 if [ -f "$LOCK" ]; then
     now="$(date +%s)"
     mtime="$(stat -c %Y "$LOCK" 2>/dev/null || echo 0)"
@@ -90,25 +87,47 @@ if [ -f "$LOCK" ]; then
 fi
 touch "$LOCK"
 
-# Bersihkan instance X11 lama tanpa membunuh shell sendiri
 pkill -9 -f "^termux-x11" 2>/dev/null || true
 pkill -9 -f "^/data/data/com.termux/files/usr/bin/termux-x11" 2>/dev/null || true
+pkill -9 -f "ubroid_x11_bridge" 2>/dev/null || true
 rm -f "$TMPDIR/.X11-unix/X0" 2>/dev/null || true
 mkdir -p "$TMPDIR/.X11-unix"
 chmod 1777 "$TMPDIR/.X11-unix"
 
-# PulseAudio opsional (non-blocking)
+# PulseAudio OpenSL ES bridge (needs `pkg install pulseaudio` in Termux)
 if [ -x "/data/data/com.termux/files/usr/bin/pulseaudio" ]; then
     env -i HOME="$HOME" PREFIX=/data/data/com.termux/files/usr \
         PATH=/data/data/com.termux/files/usr/bin:/system/bin TMPDIR="$TMPDIR" \
         /data/data/com.termux/files/usr/bin/pulseaudio --start \
         --load="module-native-protocol-tcp auth-ip-acl=127.0.0.1 auth-anonymous=1" \
-        --exit-idle-time=-1 >/dev/null 2>&1 || true
+        --exit-idle-time=-1 >>"$LOG" 2>&1 || true
 fi
+
+DENSITY=$(/system/bin/dumpsys display 2>/dev/null | grep -o 'density [0-9]*' | head -n1 | awk '{print $2}')
+[ -z "$DENSITY" ] || [ "$DENSITY" -le 0 ] 2>/dev/null && DENSITY=240
+SCALE=$(( (DENSITY * 100) / 160 ))
+[ "$SCALE" -lt 120 ] && SCALE=120
+[ "$SCALE" -gt 320 ] && SCALE=320
+
+/system/bin/am broadcast --user 0 -a com.termux.x11.CHANGE_PREFERENCE -p com.termux.x11 \
+    --es fullscreen true \
+    --es hideCutout true \
+    --es screenIdleTimeout "Never (keep screen on)" \
+    --es PIP false \
+    --es dexMetaKeyCapture true \
+    --es filterOutWinkey true \
+    --es showAdditionalKbd false \
+    --es displayResolutionMode scaled \
+    --es displayScale "$SCALE" \
+    --es forceOrientation landscape \
+    --es touchMode "Direct touch" \
+    --es swipeUpAction "toggle soft keyboard" \
+    --es backButtonAction "toggle soft keyboard" \
+    --es swipeDownAction "toggle additional key bar" \
+    --es notificationButton0Action "toggle soft keyboard" >/dev/null 2>&1 || true
 
 am start -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
 
-# Jalankan Termux:X11 tanpa auth lokal agar dapat diakses root chroot
 nohup /data/data/com.termux/files/usr/bin/termux-x11 "$DISPLAY_NUM" -ac >>"$LOG" 2>&1 &
 for _ in $(seq 1 25); do
     [ -S "$TMPDIR/.X11-unix/X0" ] && break
@@ -120,8 +139,33 @@ if [ ! -S "$TMPDIR/.X11-unix/X0" ]; then
     exit 1
 fi
 
+# Lightweight Termux bridge: switches Direct Touch <-> Simulated Touchpad Mouse & Gboard from inside chroot (no ADB needed!)
+(
+    exec -a ubroid_x11_bridge bash -c '
+        TM_FILE="/sdcard/.ubroid_touchmode"
+        KB_FILE="/sdcard/.ubroid_keyboard"
+        while true; do
+            if [ -f "$TM_FILE" ]; then
+                MODE="$(cat "$TM_FILE" 2>/dev/null | tr -d " \r\n")"
+                rm -f "$TM_FILE" 2>/dev/null || true
+                if [ "$MODE" = "touchpad" ]; then
+                    /system/bin/am broadcast --user 0 -a com.termux.x11.CHANGE_PREFERENCE -p com.termux.x11 --es touchMode "Simulated touchpad" >/dev/null 2>&1 || true
+                elif [ "$MODE" = "direct" ]; then
+                    /system/bin/am broadcast --user 0 -a com.termux.x11.CHANGE_PREFERENCE -p com.termux.x11 --es touchMode "Direct touch" >/dev/null 2>&1 || true
+                fi
+            fi
+            if [ -f "$KB_FILE" ]; then
+                rm -f "$KB_FILE" 2>/dev/null || true
+                /system/bin/am broadcast --user 0 -a com.termux.x11.ACTION_CUSTOM -p com.termux.x11 --es what "swipeUp" >/dev/null 2>&1 || true
+            fi
+            sleep 0.35
+        done
+    '
+) >/dev/null 2>&1 &
+BRIDGE_PID=$!
+trap "kill $BRIDGE_PID 2>/dev/null || true" EXIT INT TERM
+
 MOUNT_CMD="$(mount_chroot_fs)"
-# Gunakan su -mm (global mount namespace) agar bind-mount .X11-unix terlihat di dalam chroot
 su -mm -c "$MOUNT_CMD
 umount -l '$UBUNTU_ROOT/tmp/.X11-unix' 2>/dev/null || true
 mkdir -p '$UBUNTU_ROOT/tmp/.X11-unix'

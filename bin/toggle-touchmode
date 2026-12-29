@@ -1,0 +1,34 @@
+#!/bin/bash
+# ==============================================================================
+# UbRoid - Toggle Direct Touch <-> Simulated Touchpad Mouse (Termux:X11)
+# Works with the lightweight Termux bridge in launch_ubuntu_chroot.sh (no ADB needed)
+# ==============================================================================
+
+STATE_FILE="/tmp/ubroid_touchmode_state"
+TRIG_FILE="/sdcard/.ubroid_touchmode"
+MODE="${1:-toggle}"
+
+CUR="direct"
+[ -f "$STATE_FILE" ] && CUR="$(cat "$STATE_FILE" 2>/dev/null || echo direct)"
+
+if [ "$MODE" = "toggle" ]; then
+    if [ "$CUR" = "touchpad" ]; then
+        NEXT="direct"
+    else
+        NEXT="touchpad"
+    fi
+else
+    NEXT="$MODE"
+fi
+
+echo "$NEXT" > "$STATE_FILE"
+echo "$NEXT" > "$TRIG_FILE" 2>/dev/null || true
+
+if command -v notify-send >/dev/null 2>&1; then
+    if [ "$NEXT" = "touchpad" ]; then
+        notify-send -u low -t 1800 "Mode Mouse / Touchpad" "Layar berfungsi sebagai touchpad (geser = kursor, tap = klik)."
+    else
+        notify-send -u low -t 1800 "Mode Multitouch" "Layar berfungsi sebagai sentuh langsung (Direct Touch)."
+    fi
+fi
+echo "TOUCHMODE=$NEXT"
