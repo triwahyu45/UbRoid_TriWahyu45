@@ -148,17 +148,22 @@ class UbuntuControlCenter(Gtk.Window):
         # 4. Footer Actions
         footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         
-        btn_about_ft = Gtk.Button(label="ℹ Tentang")
+        btn_about_ft = Gtk.Button(label="Tentang")
         btn_about_ft.get_style_context().add_class("footer-btn")
         btn_about_ft.connect("clicked", lambda b: (subprocess.Popen(["/usr/local/bin/dialog-about"]), self.close_window()))
         footer.pack_start(btn_about_ft, True, True, 0)
 
-        btn_all_settings = Gtk.Button(label="⚙ Android")
+        btn_ubuntu_set = Gtk.Button(label="Ubuntu")
+        btn_ubuntu_set.get_style_context().add_class("footer-btn")
+        btn_ubuntu_set.connect("clicked", lambda b: (subprocess.Popen(["xfce4-settings-manager"]), self.close_window()))
+        footer.pack_start(btn_ubuntu_set, True, True, 0)
+
+        btn_all_settings = Gtk.Button(label="Android")
         btn_all_settings.get_style_context().add_class("footer-btn")
         btn_all_settings.connect("clicked", lambda b: self.launch_android_settings("android.settings.SETTINGS"))
         footer.pack_start(btn_all_settings, True, True, 0)
 
-        btn_power = Gtk.Button(label="⏻ Keluar")
+        btn_power = Gtk.Button(label="Keluar")
         btn_power.get_style_context().add_class("power-btn")
         btn_power.connect("clicked", lambda b: subprocess.Popen(["xfce4-session-logout"]))
         footer.pack_start(btn_power, True, True, 0)
@@ -200,11 +205,11 @@ class UbuntuControlCenter(Gtk.Window):
         box.pack_start(top, False, False, 0)
 
         row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        btn_kb = Gtk.Button(label="⌨ Keyboard")
+        btn_kb = Gtk.Button(label="Keyboard")
         btn_kb.get_style_context().add_class("card-btn")
         btn_kb.connect("clicked", lambda b: (subprocess.Popen(["/usr/local/bin/toggle-keyboard"]), self.close_window()))
-        
-        btn_dock = Gtk.Button(label="📑 Dock")
+
+        btn_dock = Gtk.Button(label="Dock")
         btn_dock.get_style_context().add_class("card-btn")
         btn_dock.connect("clicked", lambda b: (subprocess.Popen(["/usr/local/bin/toggle-dock"]), self.close_window()))
 
@@ -212,7 +217,20 @@ class UbuntuControlCenter(Gtk.Window):
         row1.pack_start(btn_dock, True, True, 0)
         box.pack_start(row1, False, False, 0)
 
-        btn_term = Gtk.Button(label="💻 Terminal Cepat")
+        row2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        btn_touch = Gtk.Button(label="Touchpad")
+        btn_touch.get_style_context().add_class("card-btn")
+        btn_touch.connect("clicked", lambda b: (subprocess.Popen(["/usr/local/bin/toggle-touchmode"]), self.close_window()))
+
+        btn_store = Gtk.Button(label="Software")
+        btn_store.get_style_context().add_class("card-btn")
+        btn_store.connect("clicked", lambda b: (subprocess.Popen(["/usr/sbin/synaptic"]), self.close_window()))
+
+        row2.pack_start(btn_touch, True, True, 0)
+        row2.pack_start(btn_store, True, True, 0)
+        box.pack_start(row2, False, False, 0)
+
+        btn_term = Gtk.Button(label="Terminal")
         btn_term.get_style_context().add_class("card-btn")
         btn_term.connect("clicked", lambda b: (subprocess.Popen(["terminator"]), self.close_window()))
         box.pack_end(btn_term, False, False, 0)
@@ -423,11 +441,14 @@ class UbuntuControlCenter(Gtk.Window):
 
 if __name__ == "__main__":
     win = UbuntuControlCenter()
-    win.set_default_size(360, 420)
+    win.set_default_size(400, -1)
     win.show_all()
-    # Dynamically calculate position under top-right status bar for ANY device resolution:
+    # Measure actual rendered width (handles any DPI/font/button count without clipping!)
+    while Gtk.events_pending():
+        Gtk.main_iteration()
     scr = Gdk.Screen.get_default()
-    screen_w = scr.get_width() if scr else 1136
-    win_w = 360
-    win.move(max(10, screen_w - win_w - 16), 38)
+    screen_w = scr.get_width() if scr else 1704
+    _, nat_w = win.get_preferred_width()
+    win_w = max(win.get_allocated_width(), nat_w, 400)
+    win.move(max(12, screen_w - win_w - 14), 42)
     Gtk.main()
