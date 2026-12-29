@@ -13,6 +13,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 from gi.repository import Gtk, Gdk, GLib
 
+from _ubroid_gtk import use_rgba_visual
+
 
 APPS = [
     ("Firefox Web", "firefox", "/usr/local/bin/smart-launch Navigator firefox"),
@@ -34,6 +36,7 @@ APPS = [
 class MacOSLaunchpad(Gtk.Window):
     def __init__(self):
         super().__init__(type=Gtk.WindowType.TOPLEVEL)
+        use_rgba_visual(self)
         self.set_title("macOS Launchpad")
         self.set_role("macos-launchpad")
         self.set_decorated(False)

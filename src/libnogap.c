@@ -41,10 +41,23 @@ GtkWidget *xfce_arrow_button_new(GtkArrowType arrow_type) {
     return real_func ? real_func(arrow_type) : gtk_button_new();
 }
 
+/* Both XFCE panels share a CSS widget name; the construct-only id differs. */
+static gint xfce_panel_id(GtkWidget *widget) {
+    gint id = 0;
+    if (widget && g_strcmp0(G_OBJECT_TYPE_NAME(widget), "XfcePanelWindow") == 0)
+        g_object_get(widget, "id", &id, NULL);
+    return id;
+}
+
 void gtk_widget_show(GtkWidget *widget) {
     static void (*real_show)(GtkWidget*) = NULL;
     if (!real_show) real_show = dlsym(RTLD_NEXT, "gtk_widget_show");
     if (widget) {
+        gint panel_id = xfce_panel_id(widget);
+        if (panel_id == 1 || panel_id == 2)
+            gtk_style_context_add_class(gtk_widget_get_style_context(widget),
+                                        panel_id == 1 ? "ubroid-topbar" : "ubroid-dock");
+
         const char *name = G_OBJECT_TYPE_NAME(widget);
         if (name && (g_strcmp0(name, "XfceArrowButton") == 0 || strstr(name, "ArrowButton"))) {
             GType launcher_type = g_type_from_name("XfceLauncherPlugin");
@@ -254,25 +267,11 @@ void gtk_window_move(GtkWindow *window, gint x, gint y) {
     static void (*real_move)(GtkWindow*, gint, gint) = NULL;
     if (!real_move) real_move = dlsym(RTLD_NEXT, "gtk_window_move");
 
-    if (window && y > 400) {
+    if (y > 400 && xfce_panel_id(GTK_WIDGET(window)) == 2) {
         GdkScreen *scr = gtk_window_get_screen(window);
         int screen_h = scr ? gdk_screen_get_height(scr) : 711;
-
-        if (y >= screen_h - 65 && y <= screen_h - 35) {
-            /* Lift bottom dock (panel-2) 16px above the bottom edge so it floats
-             * above Android's navigation/gesture bar */
+        if (y >= screen_h - 65 && y <= screen_h - 35)
             y = screen_h - 47 - 16;
-
-            GtkStyleContext *sc = gtk_widget_get_style_context(GTK_WIDGET(window));
-            if (sc) gtk_style_context_add_class(sc, "ubroid-dock");
-            if (GTK_IS_BIN(window)) {
-                GtkWidget *child = gtk_bin_get_child(GTK_BIN(window));
-                if (child) {
-                    GtkStyleContext *csc = gtk_widget_get_style_context(child);
-                    if (csc) gtk_style_context_add_class(csc, "ubroid-dock");
-                }
-            }
-        }
     }
 
     if (real_move) real_move(window, x, y);

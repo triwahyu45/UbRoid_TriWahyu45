@@ -30,20 +30,22 @@ scrollbar slider:active {
     background-color: #00f0ff;
 }
 
-/* Rounded panel surface (requires xfwm4 use_compositing=true) */
-.xfce4-panel {
-    border-radius: 18px;
+/* Only the toplevel paints the surface; the dock corners remain transparent. */
+window.ubroid-dock {
+    background-color: rgba(24, 20, 30, 0.88);
+    background-image: none;
+    box-shadow: none;
     border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 18px;
 }
 
-/* Top bar stays flat edge-to-edge */
-.xfce4-panel.horizontal#panel-1,
-#panel-1.xfce4-panel {
-    border-radius: 0px;
-    border-top: none;
-    border-left: none;
-    border-right: none;
+window.ubroid-topbar {
+    background-color: rgba(20, 16, 26, 0.90);
+    background-image: none;
+    box-shadow: none;
+    border: none;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0;
 }
 
 /* Hover glow for dock icons */

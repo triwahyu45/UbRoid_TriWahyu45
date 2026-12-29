@@ -2,6 +2,8 @@
 import gi
 gi.require_version('Gtk', '3.0')
 from gi.repository import Gtk, Gdk, GLib
+
+from _ubroid_gtk import use_rgba_visual
 import subprocess
 import os
 import sys
@@ -15,6 +17,7 @@ def get_cmd(cmd):
 class UbuntuControlCenter(Gtk.Window):
     def __init__(self):
         super().__init__(title="Ubuntu Quick Settings")
+        use_rgba_visual(self)
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.set_decorated(False)
         self.set_resizable(False)

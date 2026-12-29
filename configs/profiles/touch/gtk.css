@@ -14,23 +14,25 @@
 /* ==============================================================================
  * 1. Lomiri Top Status & Indicator Bar (Panel 1)
  * ============================================================================== */
-.xfce4-panel.background {
-    background-color: transparent;
-    border-color: transparent;
+/* Only the toplevel paints the surface; the dock corners remain transparent. */
+window.ubroid-dock {
+    background-color: rgba(24, 20, 30, 0.88);
+    background-image: none;
+    box-shadow: none;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 18px;
 }
 
-#XfcePanelWindow.top,
-.xfce4-panel.top,
-#XfcePanelWindow.top .xfce4-panel {
-    background-color: rgba(18, 10, 19, 0.92);
+window.ubroid-topbar {
+    background-color: rgba(20, 16, 26, 0.90);
+    background-image: none;
+    box-shadow: none;
+    border: none;
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0 0 16px 16px;
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
-    padding: 0 18px;
+    border-radius: 0;
 }
 
-#XfcePanelWindow.top button,
-.xfce4-panel.top button {
+.ubroid-topbar button {
     border-radius: 8px;
     padding: 2px 6px;
     margin: 2px 1px;
@@ -41,19 +43,15 @@
     transition: all 0.15s ease-in-out;
 }
 
-#XfcePanelWindow.top button:hover,
-#XfcePanelWindow.top button:active,
-.xfce4-panel.top button:hover,
-.xfce4-panel.top button:active {
+.ubroid-topbar button:hover,
+.ubroid-topbar button:active {
     background-color: rgba(255, 255, 255, 0.12);
     color: #ffffff;
 }
 
 /* Clock Display (Center Indicator) */
-#XfcePanelWindow.top #clock-button,
-#XfcePanelWindow.top .xfce4-panel-clock,
-.xfce4-panel.top #clock-button,
-.xfce4-panel.top .xfce4-panel-clock {
+.ubroid-topbar #clock-button,
+.ubroid-topbar .xfce4-panel-clock {
     font-weight: 700;
     font-size: 9.5pt;
     color: #ffffff;
@@ -69,25 +67,7 @@
     font-weight: 700;
 }
 
-/* Floating Centered Dock Background */
-window#panel-2,
-window#panel-2.background,
-#panel-2,
-#panel-2.background,
-#panel-2 > box,
-#panel-2 .panel,
-#panel-2 .horizontal {
-    background-color: #261228;
-    background-image: none;
-    border: 1.5px solid rgba(255, 255, 255, 0.25);
-    border-radius: 28px;
-    box-shadow: 0 10px 32px rgba(0, 0, 0, 0.75);
-    padding: 2px 8px;
-}
-
 /* Floating Dock App Squircle Buttons */
-#XfcePanelWindow.bottom button,
-.xfce4-panel.bottom button,
 .ubroid-dock button {
     border-radius: 16px;
     padding: 4px;
@@ -99,8 +79,6 @@ window#panel-2.background,
     transition: all 0.15s cubic-bezier(0.25, 0.8, 0.25, 1);
 }
 
-#XfcePanelWindow.bottom button:hover,
-.xfce4-panel.bottom button:hover,
 .ubroid-dock button:hover {
     background-color: rgba(233, 84, 32, 0.28);
     border-color: rgba(233, 84, 32, 0.7);
@@ -109,8 +87,8 @@ window#panel-2.background,
 
 #XfcePanelWindow.bottom button:active,
 #XfcePanelWindow.bottom button:checked,
-.xfce4-panel.bottom button:active,
-.xfce4-panel.bottom button:checked {
+.ubroid-dock button:active,
+.ubroid-dock button:checked {
     background-color: rgba(233, 84, 32, 0.5);
     border: 1.5px solid #E95420;
     box-shadow: 0 2px 14px rgba(233, 84, 32, 0.6);
@@ -119,8 +97,8 @@ window#panel-2.background,
 /* Active running app bottom pip indicator */
 #XfcePanelWindow.bottom button.active-app,
 #XfcePanelWindow.bottom button:focus,
-.xfce4-panel.bottom button.active-app,
-.xfce4-panel.bottom button:focus {
+.ubroid-dock button.active-app,
+.ubroid-dock button:focus {
     border-bottom: 3px solid #E95420;
 }
 
