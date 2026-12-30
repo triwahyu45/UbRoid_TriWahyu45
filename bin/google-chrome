@@ -14,7 +14,7 @@ if [ -S /tmp/virgl_sock/.virgl_test ]; then
   export VTEST_SOCKET_NAME=/tmp/virgl_sock/.virgl_test
   export MESA_GL_VERSION_OVERRIDE=4.0
   export MESA_GLSL_VERSION_OVERRIDE=400
-  GPU_FLAGS="--ignore-gpu-blocklist --enable-webgl --use-gl=angle --use-angle=gl --use-cmd-decoder=passthrough --disable-gpu-rasterization"
+  GPU_FLAGS="--ignore-gpu-blocklist --enable-webgl --use-gl=angle --use-angle=gl --use-cmd-decoder=passthrough --disable-gpu-rasterization --disable-gpu-compositing"
 fi
 exec /usr/bin/google-chrome-stable \
   --no-sandbox \
