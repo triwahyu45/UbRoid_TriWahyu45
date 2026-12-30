@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """
-UbRoid Settings — Unified Ubuntu 24.04-style System Settings (GTK3, RGBA rounded).
-Pure in-Ubuntu hub backed by Termux root bridge (Wi-Fi, Bluetooth, Tethering,
-Display & Audio, Battery & Charge Limit, Device Details, Desktop).
+UbRoid Settings — Unified Ubuntu 24.04-style System Settings (GTK3, frameless RGBA rounded).
+Keeps ALL native XFCE settings & icons right inside the app alongside live Android-bridged
+Wi-Fi, Bluetooth (named devices first), Tethering & Hotspot, Display, Sound, Battery & Device.
 """
 import base64
+import configparser
+import glob
 import json
 import os
 import re
@@ -22,6 +24,16 @@ WIFI_SAVED_FILE = "/tmp/ubroid_wifi_saved.txt"
 BT_STATE_FILE = "/tmp/ubroid_bt_state.json"
 BT_SCAN_FILE = "/tmp/ubroid_bt_scan.json"
 CMD_FILE = "/sdcard/.ubroid_android_cmd"
+
+KIND_BADGE = {
+    "audio": "Audio / TWS",
+    "phone": "HP / Tablet",
+    "computer": "PC / Laptop",
+    "peripheral": "Aksesoris",
+    "wearable": "Watch / Band",
+    "classic": "Classic",
+    "ble": "BLE",
+}
 
 
 def read_text(path):
@@ -128,11 +140,63 @@ def mem_summary():
     return f"{used:.0f} / {total:.0f} MB (sisa {avail:.0f} MB)", f"{sused:.0f} / {stotal:.0f} MB"
 
 
+def scan_settings_desktop_entries():
+    """Collect ALL real Settings .desktop apps (Appearance, Display, Desktop, Panel, etc.)."""
+    found = {}
+    for root_dir in ("/usr/share/applications", "/root/.local/share/applications"):
+        for path in sorted(glob.glob(f"{root_dir}/*.desktop")):
+            cp = configparser.ConfigParser(interpolation=None)
+            try:
+                cp.read(path, encoding="utf-8")
+                if not cp.has_section("Desktop Entry"):
+                    continue
+                de = cp["Desktop Entry"]
+                if de.get("NoDisplay", "false").lower() == "true":
+                    continue
+                if de.get("Hidden", "false").lower() == "true":
+                    continue
+                cats = de.get("Categories", "")
+                if "Settings" not in cats and "X-XFCE-SettingsDialog" not in cats:
+                    continue
+                name = de.get("Name", "").strip()
+                exec_cmd = de.get("Exec", "").strip()
+                icon = de.get("Icon", "preferences-system").strip()
+                if not name or not exec_cmd:
+                    continue
+                if "ubroid-settings" in exec_cmd or "xfce4-settings-manager" in exec_cmd:
+                    continue
+                # Strip desktop field codes like %U %f
+                exec_clean = re.sub(r"\s+%[fFuUdDnNickvm]", "", exec_cmd).strip()
+                found[name.lower()] = (name, exec_clean, icon)
+            except Exception:
+                continue
+    return sorted(found.values(), key=lambda x: x[0].lower())
+
+
+def is_named_bt(d):
+    if "named" in d:
+        return bool(d.get("named"))
+    name = (d.get("name") or "").strip()
+    mac = (d.get("mac") or "").strip()
+    return bool(name) and name.lower() != mac.lower()
+
+
+def icon_widget(icon_name, size=24):
+    if icon_name and os.path.isabs(icon_name) and os.path.exists(icon_name):
+        img = Gtk.Image.new_from_file(icon_name)
+    else:
+        img = Gtk.Image.new_from_icon_name(icon_name or "preferences-system", Gtk.IconSize.LARGE_TOOLBAR)
+    img.set_pixel_size(size)
+    return img
+
+
 class UbroidSettings(Gtk.Window):
     def __init__(self, initial_page="wifi"):
         super().__init__(title="Pengaturan Ubuntu (UbRoid)")
         use_rgba_visual(self)
-        self.set_default_size(820, 560)
+        # Frameless rounded RGBA window — eliminates sharp corners & orange XFCE border!
+        self.set_decorated(False)
+        self.set_default_size(860, 580)
         self.set_position(Gtk.WindowPosition.CENTER)
         self.set_border_width(0)
         self.connect("key-press-event", lambda _w, e: Gtk.main_quit() if e.keyval == Gdk.KEY_Escape else False)
@@ -142,59 +206,109 @@ class UbroidSettings(Gtk.Window):
         self.wifi_sel = None
         self.wifi_saved = {}
         self.bt_sel = None
+        self.bt_show_unnamed = False
         self._bri_lock = False
         self._vol_lock = False
+        self._maximized = False
 
         outer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+        outer.get_style_context().add_class("shell")
         self.add(outer)
 
-        # Left sidebar (Ubuntu Settings style)
-        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # Left sidebar (Ubuntu 24.04 GNOME Settings style with icons)
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
         sidebar.get_style_context().add_class("sidebar")
-        sidebar.set_size_request(210, -1)
+        sidebar.set_size_request(228, -1)
 
-        s_title = Gtk.Label(label="<b>Pengaturan</b>", use_markup=True, xalign=0)
+        s_hdr_eb = Gtk.EventBox()
+        s_hdr_eb.set_visible_window(False)
+        s_hdr_eb.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        s_hdr_eb.connect("button-press-event", self.on_drag_start)
+        s_title = Gtk.Label(label="<b>⋮⋮  Pengaturan</b>", use_markup=True, xalign=0)
         s_title.get_style_context().add_class("sidebar-title")
         s_title.set_margin_start(14)
         s_title.set_margin_top(14)
-        s_title.set_margin_bottom(8)
-        sidebar.pack_start(s_title, False, False, 0)
+        s_title.set_margin_bottom(10)
+        s_hdr_eb.add(s_title)
+        sidebar.pack_start(s_hdr_eb, False, False, 0)
 
+        sb_scr = Gtk.ScrolledWindow()
+        sb_scr.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.nav_list = Gtk.ListBox()
         self.nav_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.nav_list.get_style_context().add_class("nav-list")
-        sidebar.pack_start(self.nav_list, True, True, 8)
+        sb_scr.add(self.nav_list)
+        sidebar.pack_start(sb_scr, True, True, 4)
         outer.pack_start(sidebar, False, False, 0)
 
-        # Right content stack
+        # Right side: draggable custom headerbar + content stack
+        right = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        outer.pack_start(right, True, True, 0)
+
+        hdr_eb = Gtk.EventBox()
+        hdr_eb.set_visible_window(False)
+        hdr_eb.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        hdr_eb.connect("button-press-event", self.on_drag_start)
+        hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        hdr.set_margin_top(10)
+        hdr.set_margin_bottom(6)
+        hdr.set_margin_start(20)
+        hdr.set_margin_end(14)
+        self.hdr_title = Gtk.Label(label="<b>Wi-Fi</b>", use_markup=True, xalign=0)
+        self.hdr_title.get_style_context().add_class("hdr-title")
+        hdr.pack_start(self.hdr_title, True, True, 0)
+
+        for lbl, cls, cb in (
+            ("–", "win-btn", lambda *_: self.iconify()),
+            ("□", "win-btn", self.on_toggle_max),
+            ("✕", "win-close", lambda *_: Gtk.main_quit()),
+        ):
+            b = Gtk.Button(label=lbl)
+            b.get_style_context().add_class(cls)
+            b.connect("clicked", cb)
+            hdr.pack_start(b, False, False, 0)
+        hdr_eb.add(hdr)
+        right.pack_start(hdr_eb, False, False, 0)
+
+        content_scr = Gtk.ScrolledWindow()
+        content_scr.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(120)
-        self.stack.set_margin_top(18)
+        self.stack.set_transition_duration(110)
+        self.stack.set_margin_top(6)
         self.stack.set_margin_bottom(18)
-        self.stack.set_margin_start(22)
-        self.stack.set_margin_end(22)
-        outer.pack_start(self.stack, True, True, 0)
+        self.stack.set_margin_start(20)
+        self.stack.set_margin_end(20)
+        content_scr.add(self.stack)
+        right.pack_start(content_scr, True, True, 0)
 
         pages = [
-            ("wifi", "Wi-Fi", self.build_wifi_page()),
-            ("bluetooth", "Bluetooth", self.build_bt_page()),
-            ("tether", "Tethering & Hotspot", self.build_tether_page()),
-            ("display", "Layar & Suara", self.build_display_page()),
-            ("battery", "Baterai & Daya", self.build_battery_page()),
-            ("device", "Detail Perangkat", self.build_device_page()),
-            ("desktop", "Desktop & Apps", self.build_desktop_page()),
+            ("wifi", "network-wireless-symbolic", "Wi-Fi", self.build_wifi_page()),
+            ("bluetooth", "bluetooth-active-symbolic", "Bluetooth", self.build_bt_page()),
+            ("tether", "network-wired-symbolic", "Tethering & Hotspot", self.build_tether_page()),
+            ("appearance", "preferences-desktop-theme-symbolic", "Tema & Ikon", self.build_appearance_page()),
+            ("display", "video-display-symbolic", "Layar (Display)", self.build_display_page()),
+            ("sound", "audio-volume-high-symbolic", "Suara (Sound)", self.build_sound_page()),
+            ("input", "input-keyboard-symbolic", "Keyboard & Mouse", self.build_input_page()),
+            ("battery", "battery-good-symbolic", "Baterai & Daya", self.build_battery_page()),
+            ("device", "computer-symbolic", "Detail Perangkat", self.build_device_page()),
+            ("all", "preferences-system-symbolic", "Semua Setelan", self.build_all_settings_page()),
         ]
+        self.page_titles = {}
         target_row = None
-        for key, label, widget in pages:
+        for key, ico, label, widget in pages:
+            self.page_titles[key] = label
             self.stack.add_named(widget, key)
             row = Gtk.ListBoxRow()
             row._key = key
-            lbl = Gtk.Label(label=label, xalign=0)
-            lbl.set_margin_top(9)
-            lbl.set_margin_bottom(9)
-            lbl.set_margin_start(14)
-            row.add(lbl)
+            hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            hb.set_margin_top(8)
+            hb.set_margin_bottom(8)
+            hb.set_margin_start(12)
+            hb.set_margin_end(8)
+            hb.pack_start(icon_widget(ico, 18), False, False, 0)
+            hb.pack_start(Gtk.Label(label=label, xalign=0), True, True, 0)
+            row.add(hb)
             self.nav_list.add(row)
             if key == initial_page:
                 target_row = row
@@ -208,17 +322,31 @@ class UbroidSettings(Gtk.Window):
         self.refresh_all()
         GLib.timeout_add(1600, self.refresh_all)
 
+    def on_drag_start(self, _w, ev):
+        if ev.button == 1:
+            self.begin_move_drag(ev.button, int(ev.x_root), int(ev.y_root), ev.time)
+            return True
+        return False
+
+    def on_toggle_max(self, _b):
+        if self._maximized:
+            self.unmaximize()
+            self._maximized = False
+        else:
+            self.maximize()
+            self._maximized = True
+
     def on_nav(self, _lb, row):
         if row and hasattr(row, "_key"):
-            self.stack.set_visible_child_name(row._key)
+            k = row._key
+            self.stack.set_visible_child_name(k)
+            self.hdr_title.set_markup(f"<b>{GLib.markup_escape_text(self.page_titles.get(k, ''))}</b>")
 
     def _page_box(self, heading, sub=""):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        h = Gtk.Label(label=f"<b>{GLib.markup_escape_text(heading)}</b>", use_markup=True, xalign=0)
-        h.get_style_context().add_class("page-title")
-        box.pack_start(h, False, False, 0)
         if sub:
             s = Gtk.Label(label=sub, xalign=0)
+            s.set_line_wrap(True)
             s.get_style_context().add_class("dim")
             box.pack_start(s, False, False, 0)
         return box
@@ -227,6 +355,25 @@ class UbroidSettings(Gtk.Window):
         c = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
         c.get_style_context().add_class("card")
         return c
+
+    def _icon_tile_grid(self, items, cols=2):
+        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
+        for i, (label, cmd, icon_name) in enumerate(items):
+            b = Gtk.Button()
+            b.get_style_context().add_class("tile-btn")
+            hb = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            hb.set_margin_top(4)
+            hb.set_margin_bottom(4)
+            hb.set_margin_start(4)
+            hb.set_margin_end(4)
+            hb.pack_start(icon_widget(icon_name, 26), False, False, 0)
+            lbl = Gtk.Label(label=label, xalign=0)
+            lbl.set_line_wrap(True)
+            hb.pack_start(lbl, True, True, 0)
+            b.add(hb)
+            b.connect("clicked", lambda _b, c=cmd: subprocess.Popen(c, shell=True))
+            grid.attach(b, i % cols, i // cols, 1, 1)
+        return grid
 
     # ---------------- 1. WI-FI ----------------
     def build_wifi_page(self):
@@ -290,7 +437,7 @@ class UbroidSettings(Gtk.Window):
 
     # ---------------- 2. BLUETOOTH ----------------
     def build_bt_page(self):
-        p = self._page_box("Bluetooth", "Pair, Connect, Disconnect, dan kelola perangkat lewat UbRoidBridge.")
+        p = self._page_box("Bluetooth", "Pastikan TWS/speaker dalam mode pairing lalu ketuk Scan Perangkat.")
         c = self._card()
         self.b_status = Gtk.Label(xalign=0)
         c.pack_start(self.b_status, False, False, 0)
@@ -300,14 +447,18 @@ class UbroidSettings(Gtk.Window):
         b_tog.connect("clicked", lambda *_: (send_cmd("bt_toggle"), GLib.timeout_add(1200, lambda: (send_cmd("bt_status"), False)[1])))
         b_sc = Gtk.Button(label="Scan Perangkat")
         b_sc.get_style_context().add_class("btn-accent")
-        b_sc.connect("clicked", lambda *_: (send_cmd("bt_scan"), self.b_sel_lbl.set_text("Memindai perangkat Bluetooth sekitar (~5 detik)...")))
+        b_sc.connect("clicked", lambda *_: (send_cmd("bt_scan"), self.b_sel_lbl.set_text("Memindai perangkat Bluetooth (~8 detik)...")))
         row.pack_start(b_tog, True, True, 0)
         row.pack_start(b_sc, True, True, 0)
         c.pack_start(row, False, False, 0)
+
+        self.chk_unnamed = Gtk.CheckButton(label="Tampilkan perangkat tanpa nama (MAC acak BLE)")
+        self.chk_unnamed.connect("toggled", self.on_bt_filter)
+        c.pack_start(self.chk_unnamed, False, False, 0)
         p.pack_start(c, False, False, 0)
 
         scr = Gtk.ScrolledWindow()
-        scr.set_min_content_height(220)
+        scr.set_min_content_height(210)
         self.b_list = Gtk.ListBox()
         self.b_list.connect("row-selected", self.on_bt_select)
         scr.add(self.b_list)
@@ -331,6 +482,10 @@ class UbroidSettings(Gtk.Window):
         cc.pack_start(ar, False, False, 0)
         p.pack_start(cc, False, False, 0)
         return p
+
+    def on_bt_filter(self, chk):
+        self.bt_show_unnamed = chk.get_active()
+        self.refresh_all()
 
     def on_bt_select(self, _lb, row):
         if not row or not hasattr(row, "_dev"):
@@ -375,7 +530,7 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c1, False, False, 0)
 
         c2 = self._card()
-        self.t_ap_lbl = Gtk.Label(label="<b>Hotspot Wi-Fi (Tethering)</b>", use_markup=True, xalign=0)
+        self.t_ap_lbl = Gtk.Label(xalign=0)
         c2.pack_start(self.t_ap_lbl, False, False, 0)
         ar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         b_hon = Gtk.Button(label="Nyalakan Hotspot")
@@ -397,14 +552,49 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c3, False, False, 0)
         return p
 
-    # ---------------- 4. DISPLAY & AUDIO ----------------
+    # ---------------- 4. APPEARANCE / TEMA & IKON ----------------
+    def build_appearance_page(self):
+        p = self._page_box("Tema & Ikon", "Ubah tema, ikon, wallpaper, font, panel, dock, dan efek jendela.")
+        c = self._card()
+        items = [
+            ("Appearance\n(Tema, Ikon, Font)", "xfce4-appearance-settings", "preferences-desktop-theme"),
+            ("Desktop & Wallpaper", "xfdesktop-settings", "preferences-desktop-wallpaper"),
+            ("Panel & Dock", "xfce4-panel --preferences", "xfce4-panel"),
+            ("Window Manager", "xfwm4-settings", "preferences-system-windows"),
+            ("Window Tweaks", "xfwm4-tweaks-settings", "xfwm4"),
+            ("Workspaces", "xfwm4-workspace-settings", "preferences-system-windows-move"),
+            ("Toggle Dock", "/usr/local/bin/toggle-dock", "panel"),
+            ("Snap Layouts", "/usr/local/bin/snap-layout --popup", "view-grid-symbolic"),
+        ]
+        c.pack_start(self._icon_tile_grid(items, cols=2), False, False, 0)
+        p.pack_start(c, False, False, 0)
+        return p
+
+    # ---------------- 5. DISPLAY ----------------
     def build_display_page(self):
-        p = self._page_box("Layar & Suara", "Atur kecerahan, volume, mode sentuh, keyboard layar, dan dock.")
+        p = self._page_box("Layar (Display)", "Atur kecerahan layar, resolusi, DPI, dan profil warna.")
         c1 = self._card()
         c1.pack_start(Gtk.Label(label="<b>Kecerahan Layar</b>", use_markup=True, xalign=0), False, False, 0)
         self.d_bri = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 10, 255, 5)
         self.d_bri.connect("value-changed", lambda s: send_cmd(f"brightness:{int(s.get_value())}") if not self._bri_lock else None)
         c1.pack_start(self.d_bri, False, False, 0)
+        p.pack_start(c1, False, False, 0)
+
+        c2 = self._card()
+        items = [
+            ("Display Settings\n(Resolusi & Skala)", "xfce4-display-settings", "preferences-desktop-display"),
+            ("Color Profiles", "xfce4-color-settings", "preferences-color"),
+            ("Touch ↔ Trackpad", "/usr/local/bin/toggle-touchmode", "input-touchpad"),
+            ("Snap Layouts", "/usr/local/bin/snap-layout --popup", "view-grid-symbolic"),
+        ]
+        c2.pack_start(self._icon_tile_grid(items, cols=2), False, False, 0)
+        p.pack_start(c2, False, False, 0)
+        return p
+
+    # ---------------- 6. SOUND ----------------
+    def build_sound_page(self):
+        p = self._page_box("Suara (Sound)", "Atur volume PulseAudio dan perangkat output/input.")
+        c1 = self._card()
         c1.pack_start(Gtk.Label(label="<b>Volume Audio (PulseAudio)</b>", use_markup=True, xalign=0), False, False, 0)
         self.d_vol = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0, 100, 5)
         self.d_vol.connect("value-changed", lambda s: subprocess.Popen(["pactl", "set-sink-volume", "@DEFAULT_SINK@", f"{int(s.get_value())}%"]) if not self._vol_lock else None)
@@ -416,25 +606,31 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c1, False, False, 0)
 
         c2 = self._card()
-        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
         items = [
-            ("Touch ↔ Trackpad", lambda: subprocess.Popen(["/usr/local/bin/toggle-touchmode"])),
-            ("Keyboard (Onboard)", lambda: subprocess.Popen(["/usr/local/bin/toggle-keyboard"])),
-            ("Dock Toggle", lambda: subprocess.Popen(["/usr/local/bin/toggle-dock"])),
-            ("Display Settings", lambda: subprocess.Popen(["xfce4-display-settings"])),
-            ("Audio Mixer", lambda: subprocess.Popen(["pavucontrol"])),
-            ("Snap Layouts", lambda: subprocess.Popen(["/usr/local/bin/snap-layout", "--popup"])),
+            ("PulseAudio Volume Control", "pavucontrol", "multimedia-volume-control"),
+            ("Notifications", "xfce4-notifyd-config", "preferences-system-notifications"),
         ]
-        for i, (lbl, fn) in enumerate(items):
-            b = Gtk.Button(label=lbl)
-            b.get_style_context().add_class("btn")
-            b.connect("clicked", lambda _b, f=fn: f())
-            grid.attach(b, i % 2, i // 2, 1, 1)
-        c2.pack_start(grid, False, False, 0)
+        c2.pack_start(self._icon_tile_grid(items, cols=2), False, False, 0)
         p.pack_start(c2, False, False, 0)
         return p
 
-    # ---------------- 5. BATTERY & POWER ----------------
+    # ---------------- 7. KEYBOARD & MOUSE ----------------
+    def build_input_page(self):
+        p = self._page_box("Keyboard & Mouse", "Atur mode sentuh, keyboard layar, shortcut, dan aksesibilitas.")
+        c = self._card()
+        items = [
+            ("Keyboard & Shortcuts", "xfce4-keyboard-settings", "preferences-desktop-keyboard"),
+            ("Mouse & Touchpad", "xfce4-mouse-settings", "preferences-desktop-peripherals"),
+            ("Keyboard Layar (Onboard)", "/usr/local/bin/toggle-keyboard", "input-keyboard"),
+            ("Touch ↔ Trackpad", "/usr/local/bin/toggle-touchmode", "input-touchpad"),
+            ("Accessibility", "xfce4-accessibility-settings", "preferences-desktop-accessibility"),
+            ("Default Applications", "xfce4-mime-settings", "preferences-desktop-default-applications"),
+        ]
+        c.pack_start(self._icon_tile_grid(items, cols=2), False, False, 0)
+        p.pack_start(c, False, False, 0)
+        return p
+
+    # ---------------- 8. BATTERY & POWER ----------------
     def build_battery_page(self):
         p = self._page_box("Baterai & Daya", "Pantau kondisi baterai real-time dan proteksi pengisian 80%.")
         c1 = self._card()
@@ -458,7 +654,7 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c2, False, False, 0)
         return p
 
-    # ---------------- 6. DEVICE DETAILS ----------------
+    # ---------------- 9. DEVICE DETAILS ----------------
     def build_device_page(self):
         p = self._page_box("Detail Perangkat", "Spesifikasi live perangkat keras, kernel, memori, dan penyimpanan.")
         c = self._card()
@@ -469,27 +665,29 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c, False, False, 0)
         return p
 
-    # ---------------- 7. DESKTOP & APPS ----------------
-    def build_desktop_page(self):
-        p = self._page_box("Desktop & Aplikasi", "Akses cepat ke seluruh setelan desktop XFCE4 dan aplikasi inti.")
+    # ---------------- 10. ALL XFCE SETTINGS (ICON GRID) ----------------
+    def build_all_settings_page(self):
+        p = self._page_box("Semua Setelan", "Seluruh setelan XFCE4 dengan ikon aslinya — tidak ada yang dihilangkan.")
         c = self._card()
-        grid = Gtk.Grid(column_spacing=8, row_spacing=8, column_homogeneous=True)
-        apps = [
-            ("Ubuntu Software (Synaptic)", "/usr/sbin/synaptic"),
-            ("Appearance / Tema", "xfce4-appearance-settings"),
-            ("Panel & Dock", "xfce4-panel --preferences"),
-            ("Window Manager", "xfwm4-settings"),
-            ("Keyboard Layout", "xfce4-keyboard-settings"),
-            ("Mouse & Touchpad", "xfce4-mouse-settings"),
-            ("Semua Setelan XFCE", "/usr/bin/xfce4-settings-manager"),
-            ("Tentang UbRoid", "/usr/local/bin/dialog-about"),
-        ]
-        for i, (lbl, cmd) in enumerate(apps):
-            b = Gtk.Button(label=lbl)
-            b.get_style_context().add_class("btn")
-            b.connect("clicked", lambda _b, c=cmd: subprocess.Popen(c, shell=True))
-            grid.attach(b, i % 2, i // 2, 1, 1)
-        c.pack_start(grid, False, False, 0)
+        entries = scan_settings_desktop_entries()
+        if not entries:
+            entries = [
+                ("Appearance", "xfce4-appearance-settings", "preferences-desktop-theme"),
+                ("Desktop", "xfdesktop-settings", "preferences-desktop-wallpaper"),
+                ("Display", "xfce4-display-settings", "preferences-desktop-display"),
+                ("Keyboard", "xfce4-keyboard-settings", "preferences-desktop-keyboard"),
+                ("Mouse & Touchpad", "xfce4-mouse-settings", "preferences-desktop-peripherals"),
+                ("Panel", "xfce4-panel --preferences", "xfce4-panel"),
+                ("Workspaces", "xfwm4-workspace-settings", "preferences-system-windows-move"),
+                ("Window Manager", "xfwm4-settings", "preferences-system-windows"),
+                ("PulseAudio Volume", "pavucontrol", "multimedia-volume-control"),
+                ("Settings Editor", "xfce4-settings-editor", "preferences-system"),
+            ]
+        c.pack_start(self._icon_tile_grid(entries, cols=2), False, False, 0)
+        b_full = Gtk.Button(label="Buka Grid Klasik XFCE Settings Manager")
+        b_full.get_style_context().add_class("btn")
+        b_full.connect("clicked", lambda *_: subprocess.Popen(["/usr/bin/xfce4-settings-manager"]))
+        c.pack_start(b_full, False, False, 0)
         p.pack_start(c, False, False, 0)
         return p
 
@@ -530,7 +728,7 @@ class UbroidSettings(Gtk.Window):
                     self.w_list.select_row(row)
         self.w_list.show_all()
 
-        # Bluetooth
+        # Bluetooth (named devices shown clearly; unnamed random BLE MACs hidden behind checkbox)
         bst = read_json(BT_STATE_FILE)
         bon = bool(bst.get("on", st.get("bt_on", False)))
         bname = bst.get("name") or st.get("bt_name") or "Redmi Pad 2"
@@ -538,39 +736,51 @@ class UbroidSettings(Gtk.Window):
         bonded = bst.get("bonded") or []
         bmap = {d["mac"]: d for d in bonded if isinstance(d, dict) and d.get("mac")}
         bscan = (read_json(BT_SCAN_FILE).get("devices") or []) if bon else []
-        merged, seen = [], set()
+        merged, seen, hidden_unnamed = [], set(), 0
         for d in bonded:
             m = d.get("mac")
             if m and m not in seen:
                 seen.add(m)
-                merged.append((d.get("name") or m, m, True, bool(d.get("connected")), 0))
+                merged.append((d.get("name") or m, m, True, bool(d.get("connected")), 0, d.get("kind") or "classic", True))
         for d in bscan:
             m = d.get("mac")
             if m and m not in seen:
                 seen.add(m)
-                merged.append((d.get("name") or m, m, m in bmap, False, int(d.get("rssi") or 0)))
+                named = is_named_bt(d)
+                if not named and not self.bt_show_unnamed:
+                    hidden_unnamed += 1
+                    continue
+                merged.append((d.get("name") or m, m, m in bmap, False, int(d.get("rssi") or 0), d.get("kind") or "ble", named))
+
         cur_b = self.bt_sel[1] if self.bt_sel else None
         for ch in self.b_list.get_children():
             self.b_list.remove(ch)
         if not bon:
             self._info_row(self.b_list, "Nyalakan Bluetooth lalu ketuk Scan Perangkat.")
         elif not merged:
-            self._info_row(self.b_list, "Belum ada perangkat terdeteksi. Ketuk Scan Perangkat.")
+            msg = "Belum ada perangkat bernama terdeteksi."
+            if hidden_unnamed:
+                msg += f" ({hidden_unnamed} sinyal MAC tanpa nama disembunyikan)"
+            self._info_row(self.b_list, msg)
         else:
-            for dn, mac, ib, ic, rssi in merged:
+            for dn, mac, ib, ic, rssi, kind, _named in merged:
                 row = Gtk.ListBoxRow()
                 row._dev = (dn, mac, ib, ic)
                 box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
                 box.set_margin_top(6); box.set_margin_bottom(6); box.set_margin_start(8); box.set_margin_end(8)
                 badge = " • terhubung" if ic else (" • paired" if ib else "")
+                ktag = KIND_BADGE.get(kind, "")
+                sub = f"{ktag}  {rssi} dBm" if rssi else (ktag or mac)
                 box.pack_start(Gtk.Label(label=f"<b>{GLib.markup_escape_text(dn)}</b>{badge}", use_markup=True, xalign=0), True, True, 0)
-                l2 = Gtk.Label(label=(mac if rssi == 0 else f"{rssi} dBm"), xalign=1)
+                l2 = Gtk.Label(label=sub, xalign=1)
                 l2.get_style_context().add_class("dim")
                 box.pack_end(l2, False, False, 0)
                 row.add(box)
                 self.b_list.add(row)
                 if cur_b == mac:
                     self.b_list.select_row(row)
+            if hidden_unnamed:
+                self._info_row(self.b_list, f"+ {hidden_unnamed} sinyal BLE tanpa nama disembunyikan (centang di atas untuk melihat)")
         self.b_list.show_all()
 
         # Tethering
@@ -634,32 +844,36 @@ class UbroidSettings(Gtk.Window):
         r = Gtk.ListBoxRow()
         r.set_selectable(False)
         l = Gtk.Label(label=text, xalign=0)
+        l.set_line_wrap(True)
         l.get_style_context().add_class("dim")
-        l.set_margin_top(10); l.set_margin_bottom(10); l.set_margin_start(8)
+        l.set_margin_top(8); l.set_margin_bottom(8); l.set_margin_start(8)
         r.add(l)
         lb.add(r)
 
     def apply_css(self):
         css = b"""
         window {
-            background-color: rgba(24, 21, 29, 0.97);
-            border: 1px solid rgba(255, 255, 255, 0.14);
-            border-radius: 16px;
+            background-color: transparent;
             color: #f5f5f7;
             font-family: 'Ubuntu', sans-serif;
         }
+        .shell {
+            background-color: rgba(24, 21, 29, 0.97);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            border-radius: 16px;
+        }
         .sidebar {
-            background-color: rgba(16, 13, 20, 0.95);
-            border-right: 1px solid rgba(255, 255, 255, 0.10);
+            background-color: rgba(16, 13, 20, 0.96);
+            border-right: 1px solid rgba(255, 255, 255, 0.08);
             border-radius: 16px 0 0 16px;
         }
-        .sidebar-title { font-size: 13pt; color: #ffffff; }
-        .page-title { font-size: 15pt; color: #ffffff; }
+        .sidebar-title { font-size: 12.5pt; color: #ffffff; }
+        .hdr-title { font-size: 13pt; color: #ffffff; }
         .dim { color: #b4b4c4; font-size: 9.2pt; }
         .nav-list, .nav-list row {
             background-color: transparent;
             color: #e2e2ee;
-            border-radius: 8px;
+            border-radius: 9px;
             margin: 1px 8px;
         }
         .nav-list row:selected {
@@ -672,19 +886,31 @@ class UbroidSettings(Gtk.Window):
             border-radius: 12px;
             padding: 12px;
         }
-        .btn, .btn-accent, .btn-danger {
+        .btn, .btn-accent, .btn-danger, .tile-btn {
             border: none;
-            border-radius: 8px;
-            padding: 7px 12px;
-            font-weight: 700;
-            color: #ffffff;
-            background-color: #3a3444;
+            border-radius: 9px;
+            padding: 8px 12px;
+            font-weight: 600;
+            color: #f5f5f7;
+            background-color: rgba(255, 255, 255, 0.09);
         }
-        .btn:hover { background-color: #4f475c; }
-        .btn-accent { background-color: #e95420; }
+        .btn:hover, .tile-btn:hover { background-color: rgba(255, 255, 255, 0.16); }
+        .btn-accent { background-color: #e95420; font-weight: 700; }
         .btn-accent:hover { background-color: #ff6933; }
-        .btn-danger { background-color: #8a2c2c; }
+        .btn-danger { background-color: #8a2c2c; font-weight: 700; }
         .btn-danger:hover { background-color: #b53636; }
+        .win-btn, .win-close {
+            border: none;
+            border-radius: 14px;
+            min-width: 28px;
+            min-height: 28px;
+            padding: 0;
+            color: #e6e6ee;
+            background-color: rgba(255, 255, 255, 0.10);
+            font-weight: 700;
+        }
+        .win-btn:hover { background-color: rgba(255, 255, 255, 0.20); }
+        .win-close:hover { background-color: #c7162b; color: #ffffff; }
         list, row { background-color: transparent; color: #f5f5f7; border-radius: 8px; }
         row:selected { background-color: rgba(233, 84, 32, 0.35); }
         entry {
@@ -694,6 +920,7 @@ class UbroidSettings(Gtk.Window):
             border-radius: 8px;
             padding: 6px 10px;
         }
+        checkbutton { color: #d6d6e2; font-size: 9pt; }
         scale trough { background-color: #3a3444; border-radius: 6px; min-height: 9px; }
         scale highlight { background-color: #e95420; border-radius: 6px; }
         """

@@ -42,6 +42,7 @@ class BluetoothDialog(Gtk.Window):
         self.apply_css()
 
         self.selected = None
+        self.show_unnamed = False
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.add(root)
@@ -77,6 +78,9 @@ class BluetoothDialog(Gtk.Window):
         t_row.pack_start(btn_toggle, True, True, 0)
         t_row.pack_start(btn_scan, True, True, 0)
         stat_card.pack_start(t_row, False, False, 0)
+        chk = Gtk.CheckButton(label="Tampilkan MAC tanpa nama (BLE)")
+        chk.connect("toggled", self.on_filter_unnamed)
+        stat_card.pack_start(chk, False, False, 0)
         root.pack_start(stat_card, False, False, 0)
 
         scroll = Gtk.ScrolledWindow()
@@ -112,9 +116,13 @@ class BluetoothDialog(Gtk.Window):
         self.refresh()
         GLib.timeout_add(1600, self.refresh)
 
+    def on_filter_unnamed(self, chk):
+        self.show_unnamed = chk.get_active()
+        self.refresh()
+
     def on_scan(self, _btn):
         send_cmd("bt_scan")
-        self.lbl_sel.set_text("Memindai perangkat Bluetooth sekitar (~5 detik)...")
+        self.lbl_sel.set_text("Memindai perangkat Bluetooth sekitar (~8 detik)...")
 
     def refresh(self):
         st = read_json(STATE_FILE)
@@ -130,16 +138,22 @@ class BluetoothDialog(Gtk.Window):
 
         merged = []
         seen = set()
+        hidden = 0
         for d in bonded_list:
             mac = d.get("mac")
             if mac and mac not in seen:
                 seen.add(mac)
-                merged.append((d.get("name") or mac, mac, True, bool(d.get("connected")), 0))
+                merged.append((d.get("name") or mac, mac, True, bool(d.get("connected")), 0, d.get("kind") or "classic"))
         for d in scan_list:
             mac = d.get("mac")
             if mac and mac not in seen:
                 seen.add(mac)
-                merged.append((d.get("name") or mac, mac, mac in bonded_map, False, int(d.get("rssi") or 0)))
+                nm = (d.get("name") or "").strip()
+                named = bool(d.get("named")) if "named" in d else (bool(nm) and nm.lower() != mac.lower())
+                if not named and not self.show_unnamed:
+                    hidden += 1
+                    continue
+                merged.append((nm or mac, mac, mac in bonded_map, False, int(d.get("rssi") or 0), d.get("kind") or "ble"))
 
         cur_mac = self.selected[1] if self.selected else None
         for ch in self.listbox.get_children():
@@ -148,9 +162,13 @@ class BluetoothDialog(Gtk.Window):
         if not on:
             self._add_info_row("Nyalakan Bluetooth lalu ketuk Scan Perangkat.")
         elif not merged:
-            self._add_info_row("Belum ada perangkat terdeteksi. Ketuk Scan Perangkat.")
+            msg = "Belum ada perangkat bernama terdeteksi."
+            if hidden:
+                msg += f" ({hidden} MAC acak disembunyikan)"
+            self._add_info_row(msg)
         else:
-            for dname, mac, is_bonded, is_conn, rssi in merged:
+            kind_map = {"audio": "Audio/TWS", "phone": "HP", "computer": "PC", "peripheral": "Aksesoris", "wearable": "Watch", "classic": "Classic", "ble": "BLE"}
+            for dname, mac, is_bonded, is_conn, rssi, kind in merged:
                 row = Gtk.ListBoxRow()
                 row._dev = (dname, mac, is_bonded, is_conn)
                 box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -160,7 +178,8 @@ class BluetoothDialog(Gtk.Window):
                 box.set_margin_end(8)
                 badge = " • terhubung" if is_conn else (" • paired" if is_bonded else "")
                 l1 = Gtk.Label(label=f"<b>{GLib.markup_escape_text(dname)}</b>{badge}", use_markup=True, xalign=0)
-                sub = mac if rssi == 0 else f"{rssi} dBm"
+                kt = kind_map.get(kind, "")
+                sub = f"{kt}  {rssi} dBm" if rssi else (kt or mac)
                 l2 = Gtk.Label(label=sub, xalign=1)
                 l2.get_style_context().add_class("dim")
                 box.pack_start(l1, True, True, 0)
@@ -169,6 +188,8 @@ class BluetoothDialog(Gtk.Window):
                 self.listbox.add(row)
                 if cur_mac == mac:
                     self.listbox.select_row(row)
+            if hidden:
+                self._add_info_row(f"+ {hidden} MAC BLE tanpa nama disembunyikan")
 
         self.listbox.show_all()
         return True
