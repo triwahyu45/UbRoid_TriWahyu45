@@ -25,6 +25,10 @@ exec /usr/bin/google-chrome-stable \
   --disable-dev-shm-usage \
   --disable-gpu-sandbox \
   --no-first-run \
+  --renderer-process-limit=3 \
+  --num-raster-threads=2 \
+  --disk-cache-size=104857600 \
+  --js-flags=--max-old-space-size=512 \
   --enable-features=TabDiscard \
   $GPU_FLAGS \
   "$@"

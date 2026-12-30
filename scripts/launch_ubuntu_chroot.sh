@@ -196,13 +196,21 @@ if [ -S /tmp/virgl_sock/.virgl_test ]; then
   export VTEST_SOCKET_NAME=/tmp/virgl_sock/.virgl_test
   export MESA_GL_VERSION_OVERRIDE=4.0
 fi
+export PULSE_SERVER=tcp:127.0.0.1:4713
+export PULSE_LATENCY_MSEC=60
 GPROF
     chmod 644 '$UBUNTU_ROOT/etc/profile.d/ubroid-gpu.sh'
 fi
+# Shield core Termux/X11/GPU/Audio processes from Android LMK kills on 4 GB devices
+for _pat in "com.termux$" "com.termux.x11" "virgl_test_server_android" "pulseaudio" "termux-x11"; do
+    for _p in \$(pgrep -f "\$_pat" 2>/dev/null || true); do
+        echo -900 > "/proc/\$_p/oom_score_adj" 2>/dev/null || true
+    done
+done
 exec /system/bin/chroot '$UBUNTU_ROOT' /usr/bin/env -i \
     HOME=/root TERM=xterm-256color \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-    DISPLAY='$DISPLAY_NUM' PULSE_SERVER=127.0.0.1 \
+    DISPLAY='$DISPLAY_NUM' PULSE_SERVER=tcp:127.0.0.1:4713 PULSE_LATENCY_MSEC=60 \
     XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_TYPE=x11 \
     NO_AT_BRIDGE=1 MALLOC_ARENA_MAX=2 LP_NUM_THREADS=4 LANG=C.UTF-8 \
     /bin/bash -c 'rm -rf /root/.cache/sessions/* 2>/dev/null; exec dbus-launch --exit-with-session startxfce4'" >>"$LOG" 2>&1
