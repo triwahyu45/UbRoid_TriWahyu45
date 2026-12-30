@@ -1,30 +1,47 @@
 #!/bin/bash
 unset LD_PRELOAD
 # ==============================================================================
-# Ultra RAM Purge & Memory Optimizer for Ubuntu on Redmi Pad (HyperOS)
-# Usage: clean-ram
+# Fast RAM Purge & Cache Reclaim for UbRoid (Root Chroot Safe)
+# Leaves hardware volume buttons, gesture bar, and active browser tabs untouched.
 # ==============================================================================
 
-echo "=================================================="
-echo " ⚡ Membersihkan RAM Android & Mengalihkan ke Ubuntu"
-echo "=================================================="
+avail_before_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
 
-# 1. Jalankan Linux OS Mode enter untuk membekukan background Android apps
-/usr/local/bin/linux-os-mode enter
+# 1. Bersihkan proses yatim yang tidak terpakai (jangan sentuh Chrome/Firefox/X11)
+pkill -9 -x gnome-keyring-d 2>/dev/null || true
 
-# 2. Bersihkan proses gnome-keyring bila ada
-pkill -9 gnome-keyring-d 2>/dev/null || true
-
-# 3. Sync buffer Linux
+# 2. Flush buffer & lepaskan pagecache/slab yang aman (hanya efektif di root chroot)
 sync 2>/dev/null || true
+if [ -w /proc/sys/vm/drop_caches ]; then
+    echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+fi
 
-echo ""
-echo "Status Memori Saat Ini:"
-free -h
-echo "=================================================="
+# 3. Trim memory ringan lewat Android Activity Manager bila ADB loopback aktif (opsional, tidak suspend app)
+if command -v adb >/dev/null 2>&1; then
+    adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+    dev=$(adb devices 2>/dev/null | awk 'NR>1 && $2=="device" {print $1; exit}')
+    if [ -n "$dev" ]; then
+        adb -s "$dev" shell "am kill-all" >/dev/null 2>&1 || true
+    fi
+fi
 
-AVAIL=$(free -h | awk '/Mem:/ {print $7}')
-SWAP_FREE=$(free -h | awk '/Swap:/ {print $4}')
-if [ -n "$DISPLAY" ]; then
-    notify-send -i utilities-system-monitor "⚡ RAM Berhasil Dikosongkan" "RAM Tersedia: ${AVAIL} | Swap Bebas: ${SWAP_FREE}" 2>/dev/null || true
+sleep 0.3
+avail_after_kb=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)
+before_mb=$(( avail_before_kb / 1024 ))
+after_mb=$(( avail_after_kb / 1024 ))
+delta_mb=$(( after_mb - before_mb ))
+swap_free=$(free -h | awk '/Swap:/ {print $4}')
+
+echo "RAM Tersedia: ${before_mb} MB -> ${after_mb} MB (+${delta_mb} MB) | Swap Bebas: ${swap_free}"
+
+if [ -n "$DISPLAY" ] && command -v notify-send >/dev/null 2>&1; then
+    if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+        DBUS_FILE=$(ls -t /root/.dbus/session-bus/* 2>/dev/null | head -n 1)
+        if [ -n "$DBUS_FILE" ] && [ -r "$DBUS_FILE" ]; then
+            eval $(grep -E "^DBUS_SESSION_BUS_ADDRESS=" "$DBUS_FILE")
+            export DBUS_SESSION_BUS_ADDRESS
+        fi
+    fi
+    notify-send -i utilities-system-monitor "RAM Dibersihkan" \
+        "Tersedia: ${before_mb} → ${after_mb} MB (+${delta_mb} MB) | Swap bebas: ${swap_free}" 2>/dev/null || true
 fi

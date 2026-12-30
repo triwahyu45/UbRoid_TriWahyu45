@@ -169,8 +169,8 @@ if [ "$MODE" = "enter" ]; then
         --es backButtonAction "toggle soft keyboard" \
         --es swipeDownAction "toggle additional key bar" \
         --es notificationButton0Action "toggle soft keyboard" \
-        --es volumeUpAction "no action" \
-        --es volumeDownAction "no action" \
+        --es volumeUpAction "send volume up" \
+        --es volumeDownAction "send volume down" \
         --es mediaKeysAction "send media action" >/dev/null 2>&1 || true
 
     # 3. Kumpulkan daftar aplikasi yang akan di-suspend berdasarkan whitelist
