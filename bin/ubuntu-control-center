@@ -158,11 +158,6 @@ class UbuntuControlCenter(Gtk.Window):
         btn_ubuntu_set.connect("clicked", lambda b: (subprocess.Popen(["xfce4-settings-manager"]), self.close_window()))
         footer.pack_start(btn_ubuntu_set, True, True, 0)
 
-        btn_all_settings = Gtk.Button(label="Android")
-        btn_all_settings.get_style_context().add_class("footer-btn")
-        btn_all_settings.connect("clicked", lambda b: self.launch_android_settings("android.settings.SETTINGS"))
-        footer.pack_start(btn_all_settings, True, True, 0)
-
         btn_power = Gtk.Button(label="Keluar")
         btn_power.get_style_context().add_class("power-btn")
         btn_power.connect("clicked", lambda b: subprocess.Popen(["xfce4-session-logout"]))

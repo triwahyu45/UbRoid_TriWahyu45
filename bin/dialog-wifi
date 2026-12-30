@@ -156,11 +156,7 @@ class WifiDialog(Gtk.Window):
         self.btn_conn.get_style_context().add_class("btn-accent")
         self.btn_conn.set_sensitive(False)
         self.btn_conn.connect("clicked", self.on_connect)
-        btn_android = Gtk.Button(label="Setelan Android")
-        btn_android.get_style_context().add_class("btn")
-        btn_android.connect("clicked", self.on_android)
         c_row.pack_start(self.btn_conn, True, True, 0)
-        c_row.pack_start(btn_android, False, False, 0)
         conn_box.pack_start(c_row, False, False, 0)
         root.pack_start(conn_box, False, False, 0)
 

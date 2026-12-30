@@ -88,10 +88,10 @@ class BluetoothDialog(Gtk.Window):
         scroll.add(b_card)
         root.pack_start(scroll, True, True, 0)
 
-        btn_pair = Gtk.Button(label="Pairing Perangkat Baru (Android)")
-        btn_pair.get_style_context().add_class("btn")
-        btn_pair.connect("clicked", self.on_pair)
-        root.pack_start(btn_pair, False, False, 0)
+        btn_refresh = Gtk.Button(label="Refresh Perangkat")
+        btn_refresh.get_style_context().add_class("btn")
+        btn_refresh.connect("clicked", lambda *_: send_cmd("bt_refresh"))
+        root.pack_start(btn_refresh, False, False, 0)
 
         send_cmd("bt_refresh")
         self.refresh()
