@@ -1,6 +1,13 @@
 #!/bin/bash
 # Official Google Chrome ARM64 + Mali-G57 MC2 (VirGL Vulkan / ANGLE OpenGL 4.0)
 export MALLOC_ARENA_MAX=2
+if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
+  DBUS_FILE=$(ls -t /root/.dbus/session-bus/* 2>/dev/null | head -n 1)
+  if [ -n "$DBUS_FILE" ] && [ -r "$DBUS_FILE" ]; then
+    eval $(grep -E "^DBUS_SESSION_BUS_ADDRESS=" "$DBUS_FILE")
+    export DBUS_SESSION_BUS_ADDRESS
+  fi
+fi
 GPU_FLAGS=""
 if [ -S /tmp/virgl_sock/.virgl_test ]; then
   export GALLIUM_DRIVER=virpipe
@@ -12,6 +19,7 @@ fi
 exec /usr/bin/google-chrome-stable \
   --no-sandbox \
   --test-type \
+  --password-store=basic \
   --disable-dev-shm-usage \
   --disable-gpu-sandbox \
   --no-first-run \
