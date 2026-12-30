@@ -61,8 +61,6 @@ class BluetoothDialog(Gtk.Window):
         hdr.pack_end(btn_close, False, False, 0)
         hdr_eb.add(hdr)
         root.pack_start(hdr_eb, False, False, 0)
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        self.connect("button-press-event", self.on_drag_start)
 
         stat_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         stat_card.get_style_context().add_class("card")
@@ -137,6 +135,12 @@ class BluetoothDialog(Gtk.Window):
         bonded_list = st.get("bonded") or []
         bonded_map = {d["mac"]: d for d in bonded_list if isinstance(d, dict) and d.get("mac")}
         scan_list = (read_json(SCAN_FILE).get("devices") or []) if on else []
+        classic_names = {
+            (d.get("name") or "").strip().lower()
+            for d in list(bonded_list) + list(scan_list)
+            if isinstance(d, dict) and (d.get("kind") or "") in ("audio", "classic", "phone", "computer", "peripheral", "wearable")
+            and (d.get("name") or "").strip()
+        }
 
         merged = []
         seen = set()
@@ -151,11 +155,14 @@ class BluetoothDialog(Gtk.Window):
             if mac and mac not in seen:
                 seen.add(mac)
                 nm = (d.get("name") or "").strip()
+                kind = d.get("kind") or "ble"
+                if kind == "ble" and nm.lower() in classic_names:
+                    continue
                 named = bool(d.get("named")) if "named" in d else (bool(nm) and nm.lower() != mac.lower())
                 if not named and not self.show_unnamed:
                     hidden += 1
                     continue
-                merged.append((nm or mac, mac, mac in bonded_map, False, int(d.get("rssi") or 0), d.get("kind") or "ble"))
+                merged.append((nm or mac, mac, mac in bonded_map, False, int(d.get("rssi") or 0), kind))
 
         cur_mac = self.selected[1] if self.selected else None
         for ch in self.listbox.get_children():

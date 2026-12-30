@@ -114,8 +114,6 @@ class WifiDialog(Gtk.Window):
         hdr.pack_end(btn_close, False, False, 0)
         hdr_eb.add(hdr)
         root.pack_start(hdr_eb, False, False, 0)
-        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
-        self.connect("button-press-event", self.on_drag_start)
 
         # Status card
         self.lbl_status = Gtk.Label(xalign=0)

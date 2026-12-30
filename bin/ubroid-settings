@@ -206,6 +206,10 @@ class UbroidSettings(Gtk.Window):
         self.wifi_sel = None
         self.wifi_saved = {}
         self.bt_sel = None
+        self._bt_sig = None
+        self._wifi_sig = None
+        self._bt_scan_mtime = 0
+        self._bt_scanning = False
         self.bt_show_unnamed = False
         self._bri_lock = False
         self._vol_lock = False
@@ -447,7 +451,7 @@ class UbroidSettings(Gtk.Window):
         b_tog.connect("clicked", lambda *_: (send_cmd("bt_toggle"), GLib.timeout_add(1200, lambda: (send_cmd("bt_status"), False)[1])))
         b_sc = Gtk.Button(label="Scan Perangkat")
         b_sc.get_style_context().add_class("btn-accent")
-        b_sc.connect("clicked", lambda *_: (send_cmd("bt_scan"), self.b_sel_lbl.set_text("Memindai perangkat Bluetooth (~8 detik)...")))
+        b_sc.connect("clicked", self.on_bt_scan)
         row.pack_start(b_tog, True, True, 0)
         row.pack_start(b_sc, True, True, 0)
         c.pack_start(row, False, False, 0)
@@ -458,8 +462,9 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c, False, False, 0)
 
         scr = Gtk.ScrolledWindow()
-        scr.set_min_content_height(145)
-        scr.set_max_content_height(210)
+        scr.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scr.set_min_content_height(155)
+        scr.set_propagate_natural_height(True)
         self.b_list = Gtk.ListBox()
         self.b_list.set_activate_on_single_click(True)
         self.b_list.connect("row-selected", self.on_bt_select)
@@ -486,8 +491,18 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(cc, False, False, 0)
         return p
 
+    def on_bt_scan(self, _b):
+        try:
+            self._bt_scan_mtime = os.path.getmtime(BT_SCAN_FILE)
+        except Exception:
+            self._bt_scan_mtime = 0
+        self._bt_scanning = True
+        send_cmd("bt_scan")
+        self.b_sel_lbl.set_text("Memindai perangkat Bluetooth (~8 detik)...")
+
     def on_bt_filter(self, chk):
         self.bt_show_unnamed = chk.get_active()
+        self._bt_sig = None
         self.refresh_all()
 
     def on_bt_select(self, _lb, row):
@@ -737,60 +752,96 @@ class UbroidSettings(Gtk.Window):
                     self.w_list.select_row(row)
         self.w_list.show_all()
 
-        # Bluetooth (named devices shown clearly; unnamed random BLE MACs hidden behind checkbox)
-        bst = read_json(BT_STATE_FILE)
-        bon = bool(bst.get("on", st.get("bt_on", False)))
-        bname = bst.get("name") or st.get("bt_name") or "Redmi Pad 2"
-        self.b_status.set_markup(f"Status: <b>{'ON' if bon else 'OFF'}</b>  |  <b>{GLib.markup_escape_text(bname)}</b>")
-        bonded = bst.get("bonded") or []
-        bmap = {d["mac"]: d for d in bonded if isinstance(d, dict) and d.get("mac")}
-        bscan = (read_json(BT_SCAN_FILE).get("devices") or []) if bon else []
-        merged, seen, hidden_unnamed = [], set(), 0
-        for d in bonded:
-            m = d.get("mac")
-            if m and m not in seen:
-                seen.add(m)
-                merged.append((d.get("name") or m, m, True, bool(d.get("connected")), 0, d.get("kind") or "classic", True))
-        for d in bscan:
-            m = d.get("mac")
-            if m and m not in seen:
-                seen.add(m)
-                named = is_named_bt(d)
-                if not named and not self.bt_show_unnamed:
-                    hidden_unnamed += 1
-                    continue
-                merged.append((d.get("name") or m, m, m in bmap, False, int(d.get("rssi") or 0), d.get("kind") or "ble", named))
+        # Bluetooth (named devices first; hide BLE twin of any bonded/classic name; only rebuild on diff!)
+        try:
+            bst = read_json(BT_STATE_FILE)
+            bon = bool(bst.get("on", st.get("bt_on", False)))
+            bname = bst.get("name") or st.get("bt_name") or "Redmi Pad 2"
+            self.b_status.set_markup(f"Status: <b>{'ON' if bon else 'OFF'}</b>  |  <b>{GLib.markup_escape_text(bname)}</b>")
+            if self._bt_scanning:
+                try:
+                    mt = os.path.getmtime(BT_SCAN_FILE)
+                    if mt > self._bt_scan_mtime:
+                        self._bt_scanning = False
+                        self._bt_scan_mtime = mt
+                        self.b_sel_lbl.set_text("Scan selesai — ketuk perangkat untuk Pair / Connect")
+                except Exception:
+                    pass
+            bonded = bst.get("bonded") or []
+            bmap = {d["mac"]: d for d in bonded if isinstance(d, dict) and d.get("mac")}
+            bscan = (read_json(BT_SCAN_FILE).get("devices") or []) if bon else []
+            classic_names = {
+                (d.get("name") or "").strip().lower()
+                for d in list(bonded) + list(bscan)
+                if isinstance(d, dict) and (d.get("kind") or "") in ("audio", "classic", "phone", "computer", "peripheral", "wearable")
+                and (d.get("name") or "").strip()
+            }
+            merged, seen, hidden_unnamed = [], set(), 0
+            for d in bonded:
+                m = d.get("mac")
+                if m and m not in seen:
+                    seen.add(m)
+                    merged.append((d.get("name") or m, m, True, bool(d.get("connected")), 0, d.get("kind") or "classic", True))
+            for d in bscan:
+                m = d.get("mac")
+                if m and m not in seen:
+                    seen.add(m)
+                    nm = (d.get("name") or "").strip()
+                    kind = d.get("kind") or "ble"
+                    if kind == "ble" and nm.lower() in classic_names:
+                        continue
+                    named = is_named_bt(d)
+                    if not named and not self.bt_show_unnamed:
+                        hidden_unnamed += 1
+                        continue
+                    merged.append((nm or m, m, m in bmap, False, int(d.get("rssi") or 0), kind, named))
 
-        cur_b = self.bt_sel[1] if self.bt_sel else None
-        for ch in self.b_list.get_children():
-            self.b_list.remove(ch)
-        if not bon:
-            self._info_row(self.b_list, "Nyalakan Bluetooth lalu ketuk Scan Perangkat.")
-        elif not merged:
-            msg = "Belum ada perangkat bernama terdeteksi."
-            if hidden_unnamed:
-                msg += f" ({hidden_unnamed} sinyal MAC tanpa nama disembunyikan)"
-            self._info_row(self.b_list, msg)
-        else:
-            for dn, mac, ib, ic, rssi, kind, _named in merged:
-                row = Gtk.ListBoxRow()
-                row._dev = (dn, mac, ib, ic)
-                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-                box.set_margin_top(6); box.set_margin_bottom(6); box.set_margin_start(8); box.set_margin_end(8)
-                badge = " • terhubung" if ic else (" • paired" if ib else "")
-                ktag = KIND_BADGE.get(kind, "")
-                sub = f"{ktag}  {rssi} dBm" if rssi else (ktag or mac)
-                box.pack_start(Gtk.Label(label=f"<b>{GLib.markup_escape_text(dn)}</b>{badge}", use_markup=True, xalign=0), True, True, 0)
-                l2 = Gtk.Label(label=sub, xalign=1)
-                l2.get_style_context().add_class("dim")
-                box.pack_end(l2, False, False, 0)
-                row.add(box)
-                self.b_list.add(row)
-                if cur_b == mac:
-                    self.b_list.select_row(row)
-            if hidden_unnamed:
-                self._info_row(self.b_list, f"+ {hidden_unnamed} sinyal BLE tanpa nama disembunyikan (centang di atas untuk melihat)")
-        self.b_list.show_all()
+            bt_sig = (bon, tuple(merged), hidden_unnamed, self.bt_show_unnamed)
+            if bt_sig != self._bt_sig:
+                self._bt_sig = bt_sig
+                cur_b = self.bt_sel[1] if self.bt_sel else None
+                for ch in self.b_list.get_children():
+                    self.b_list.remove(ch)
+                if not bon:
+                    self._info_row(self.b_list, "Nyalakan Bluetooth lalu ketuk Scan Perangkat.")
+                elif not merged:
+                    msg = "Belum ada perangkat bernama terdeteksi."
+                    if hidden_unnamed:
+                        msg += f" ({hidden_unnamed} sinyal MAC tanpa nama disembunyikan)"
+                    self._info_row(self.b_list, msg)
+                else:
+                    found_cur = False
+                    for dn, mac, ib, ic, rssi, kind, _named in merged:
+                        row = Gtk.ListBoxRow()
+                        row._dev = (dn, mac, ib, ic)
+                        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                        box.set_margin_top(6); box.set_margin_bottom(6); box.set_margin_start(8); box.set_margin_end(8)
+                        badge = " • terhubung" if ic else (" • paired" if ib else "")
+                        ktag = KIND_BADGE.get(kind, "")
+                        sub = f"{ktag}  {rssi} dBm" if rssi else (ktag or mac)
+                        box.pack_start(Gtk.Label(label=f"<b>{GLib.markup_escape_text(dn)}</b>{badge}", use_markup=True, xalign=0), True, True, 0)
+                        l2 = Gtk.Label(label=sub, xalign=1)
+                        l2.get_style_context().add_class("dim")
+                        box.pack_end(l2, False, False, 0)
+                        row.add(box)
+                        self.b_list.add(row)
+                        if cur_b == mac:
+                            found_cur = True
+                            self.b_list.select_row(row)
+                            self.bt_sel = (dn, mac, ib, ic)
+                            self.b_main.set_label("Disconnect" if ic else ("Connect" if ib else "Pair"))
+                            self.b_unpair.set_sensitive(ib)
+                    if cur_b and not found_cur:
+                        self.bt_sel = None
+                        self.b_main.set_sensitive(False)
+                        self.b_unpair.set_sensitive(False)
+                    if hidden_unnamed:
+                        self._info_row(self.b_list, f"+ {hidden_unnamed} sinyal BLE tanpa nama disembunyikan (centang di atas untuk melihat)")
+                self.b_list.show_all()
+        except Exception as e:
+            import traceback
+            print("BT_REFRESH_ERR:", e, flush=True)
+            traceback.print_exc()
 
         # Tethering
         usb_fn = st.get("usb_fn") or "—"
