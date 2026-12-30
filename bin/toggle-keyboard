@@ -2,7 +2,6 @@
 unset LD_PRELOAD
 export DISPLAY="${DISPLAY:-:0}"
 
-# 1. Pastikan DBUS_SESSION_BUS_ADDRESS terhubung jika dipanggil dari launcher XFCE
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
     DBUS_FILE=$(ls -t /root/.dbus/session-bus/* 2>/dev/null | head -n 1)
     if [ -n "$DBUS_FILE" ] && [ -r "$DBUS_FILE" ]; then
@@ -11,25 +10,17 @@ if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
     fi
 fi
 
-# Prefer Onboard (Linux Native Touch Keyboard) for reliable touch typing in X11
+# Instant toggle if Onboard is already running (pre-warmed, zero cold-start!)
 if command -v onboard >/dev/null 2>&1; then
     if pgrep -x "onboard" >/dev/null; then
-        # Onboard sudah berjalan: cek status Visible apakah true atau false
-        IS_VIS=$(dbus-send --print-reply --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard org.freedesktop.DBus.Properties.Get string:org.onboard.Onboard.Keyboard string:Visible 2>/dev/null | grep -o "true\|false")
-        
-        if [ "$IS_VIS" = "true" ]; then
-            dbus-send --type=method_call --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.Hide 2>/dev/null || pkill -x "onboard"
-        else
-            dbus-send --type=method_call --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.Show 2>/dev/null || nohup onboard >/dev/null 2>&1 &
-        fi
-    else
-        nohup onboard >/dev/null 2>&1 &
-        sleep 0.5
-        dbus-send --type=method_call --dest=org.onboard.Onboard /org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.Show 2>/dev/null || true
+        dbus-send --type=method_call --dest=org.onboard.Onboard \
+            /org/onboard/Onboard/Keyboard org.onboard.Onboard.Keyboard.ToggleVisible 2>/dev/null && exit 0
     fi
-else
-    # Fallback to Android Soft Keyboard in Termux-X11
-    /system/bin/am broadcast --user 0 -a com.termux.x11.ACTION_CUSTOM -p com.termux.x11 \
-      --es what "swipeUp" >/dev/null 2>&1 &
+    # Fallback cold start (starts immediately visible)
+    nohup onboard --size=860x270 >/dev/null 2>&1 </dev/null &
+    exit 0
 fi
+
+# Fallback: Android soft keyboard via Termux bridge
+echo "show" > /sdcard/.ubroid_keyboard 2>/dev/null || true
 exit 0
