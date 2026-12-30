@@ -103,6 +103,19 @@ if [ -x "/data/data/com.termux/files/usr/bin/pulseaudio" ]; then
         --exit-idle-time=-1 >>"$LOG" 2>&1 || true
 fi
 
+# VirGL Vulkan GPU server (Mali-G57 / ANGLE Vulkan, multi-client; must run as Termux user)
+VIRGL_SOCK_DIR="$TMPDIR/virgl_sock"
+if [ -x "/data/data/com.termux/files/usr/bin/virgl_test_server_android" ]; then
+    for _vp in $(pgrep -f "[v]irgl_test_server_android" 2>/dev/null || true); do kill -9 "$_vp" 2>/dev/null || true; done
+    rm -rf "$VIRGL_SOCK_DIR" 2>/dev/null || true
+    mkdir -p "$VIRGL_SOCK_DIR" && chmod 777 "$VIRGL_SOCK_DIR"
+    nohup /data/data/com.termux/files/usr/bin/virgl_test_server_android \
+        --multi-clients --angle-vulkan --socket-path "$VIRGL_SOCK_DIR/.virgl_test" \
+        >>"$TMPDIR/virgl_gpu.log" 2>&1 </dev/null &
+    for _ in $(seq 1 15); do [ -S "$VIRGL_SOCK_DIR/.virgl_test" ] && break; sleep 0.15; done
+    chmod 777 "$VIRGL_SOCK_DIR/.virgl_test" 2>/dev/null || true
+fi
+
 DENSITY=$(/system/bin/dumpsys display 2>/dev/null | grep -o 'density [0-9]*' | head -n1 | awk '{print $2}')
 [ -z "$DENSITY" ] || [ "$DENSITY" -le 0 ] 2>/dev/null && DENSITY=240
 SCALE=$(( (DENSITY * 100) / 160 ))
@@ -171,6 +184,19 @@ umount -l '$UBUNTU_ROOT/tmp/.X11-unix' 2>/dev/null || true
 mkdir -p '$UBUNTU_ROOT/tmp/.X11-unix'
 mount --bind '$TMPDIR/.X11-unix' '$UBUNTU_ROOT/tmp/.X11-unix'
 chmod 1777 '$UBUNTU_ROOT/tmp/.X11-unix'
+if [ -S '$VIRGL_SOCK_DIR/.virgl_test' ]; then
+    umount -l '$UBUNTU_ROOT/tmp/virgl_sock' 2>/dev/null || true
+    mkdir -p '$UBUNTU_ROOT/tmp/virgl_sock'
+    mount --bind '$VIRGL_SOCK_DIR' '$UBUNTU_ROOT/tmp/virgl_sock'
+    cat << 'GPROF' > '$UBUNTU_ROOT/etc/profile.d/ubroid-gpu.sh'
+if [ -S /tmp/virgl_sock/.virgl_test ]; then
+  export GALLIUM_DRIVER=virpipe
+  export VTEST_SOCKET_NAME=/tmp/virgl_sock/.virgl_test
+  export MESA_GL_VERSION_OVERRIDE=4.0
+fi
+GPROF
+    chmod 644 '$UBUNTU_ROOT/etc/profile.d/ubroid-gpu.sh'
+fi
 exec /system/bin/chroot '$UBUNTU_ROOT' /usr/bin/env -i \
     HOME=/root TERM=xterm-256color \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \

@@ -886,11 +886,13 @@ class UbroidSettings(Gtk.Window):
             disk = "—"
         kern = os.uname().release
         arch = os.uname().machine
+        gpu_txt = "Mali-G57 MC2 (VirGL Vulkan • Aktif)" if os.path.exists("/tmp/virgl_sock/.virgl_test") else "CPU (llvmpipe)"
         self.dev_lbl.set_markup(
             f"<b>Perangkat:</b> {GLib.markup_escape_text(st.get('market_name') or 'Redmi Pad 2')}\n"
             f"<b>Model / Codename:</b> {GLib.markup_escape_text(st.get('model') or '25040RP0AG')} ({GLib.markup_escape_text(st.get('device') or 'taiko')})\n"
             f"<b>Host OS:</b> HyperOS {GLib.markup_escape_text(st.get('os_build') or 'OS3.0.303.0.WOVIDXM')} (Android {GLib.markup_escape_text(st.get('android_ver') or '16')})\n"
             f"<b>Linux Guest:</b> Ubuntu 24.04.3 LTS (Native Chroot)\n"
+            f"<b>Grafis (GPU):</b> {gpu_txt}\n"
             f"<b>Kernel / Arch:</b> {GLib.markup_escape_text(kern)} ({arch})\n"
             f"<b>RAM:</b> {ram}\n"
             f"<b>zRAM / Swap:</b> {swap}\n"
