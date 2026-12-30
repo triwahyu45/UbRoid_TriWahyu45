@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """In-Ubuntu Bluetooth Status & Paired Devices Dialog backed by Termux root bridge."""
 import json
+import re
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -104,8 +105,18 @@ class BluetoothDialog(Gtk.Window):
             f"Status: <b>{'ON (Aktif)' if on else 'OFF (Nonaktif)'}</b>\n"
             f"Perangkat: <b>{GLib.markup_escape_text(name)}</b>"
         )
-        bonded = read_text(BONDED_FILE).strip()
-        self.lbl_bonded.set_text(bonded if bonded else "Belum ada perangkat Bluetooth ter-pair.")
+        raw = read_text(BONDED_FILE)
+        devices = []
+        for line in raw.splitlines():
+            s = line.strip()
+            if not s or any(skip in s for skip in (
+                "Bonded devices", "Scan Mode", "SCAN_MODE", "sSnoopLog",
+                "uid/pid=", "app_if:", "AdapterProperties", "Name:",
+            )):
+                continue
+            if re.search(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", s):
+                devices.append(f"• {s}")
+        self.lbl_bonded.set_text("\n".join(devices) if devices else "Belum ada perangkat Bluetooth ter-pair.")
         return True
 
     def on_pair(self, _btn):
