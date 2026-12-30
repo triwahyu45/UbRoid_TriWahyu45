@@ -155,7 +155,7 @@ class UbuntuControlCenter(Gtk.Window):
 
         btn_ubuntu_set = Gtk.Button(label="Ubuntu")
         btn_ubuntu_set.get_style_context().add_class("footer-btn")
-        btn_ubuntu_set.connect("clicked", lambda b: (subprocess.Popen(["xfce4-settings-manager"]), self.close_window()))
+        btn_ubuntu_set.connect("clicked", lambda b: (subprocess.Popen(["/usr/local/bin/ubroid-settings"]), self.close_window()))
         footer.pack_start(btn_ubuntu_set, True, True, 0)
 
         btn_power = Gtk.Button(label="Keluar")
