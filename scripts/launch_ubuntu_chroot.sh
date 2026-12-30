@@ -176,5 +176,5 @@ exec /system/bin/chroot '$UBUNTU_ROOT' /usr/bin/env -i \
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     DISPLAY='$DISPLAY_NUM' PULSE_SERVER=127.0.0.1 \
     XDG_CURRENT_DESKTOP=XFCE XDG_SESSION_TYPE=x11 \
-    NO_AT_BRIDGE=1 MALLOC_ARENA_MAX=2 LP_NUM_THREADS=4 VBLANK_MODE=0 LANG=C.UTF-8 \
+    NO_AT_BRIDGE=1 MALLOC_ARENA_MAX=2 LP_NUM_THREADS=4 LANG=C.UTF-8 \
     /bin/bash -c 'rm -rf /root/.cache/sessions/* 2>/dev/null; exec dbus-launch --exit-with-session startxfce4'" >>"$LOG" 2>&1

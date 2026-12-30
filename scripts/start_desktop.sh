@@ -8,7 +8,6 @@ export LANG=C.UTF-8
 export MOZ_USE_XINPUT2=1
 export NO_AT_BRIDGE=1
 export LP_NUM_THREADS=4
-export VBLANK_MODE=0
 export MALLOC_ARENA_MAX=2
 export MALLOC_TRIM_THRESHOLD_=131072
 export MALLOC_MMAP_THRESHOLD_=131072
@@ -47,8 +46,8 @@ xfconf-query -c xfwm4 -p /general/show_frame_shadow -s false 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/show_popup_shadow -s false 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/move_opacity -s 100 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/resize_opacity -s 100 2>/dev/null || true
-xfconf-query -c xfwm4 -p /general/vblank_mode -s off 2>/dev/null || true
-xfconf-query -c xfwm4 -p /general/unredirect_overlays -s true 2>/dev/null || true
+xfconf-query -c xfwm4 -p /general/vblank_mode -s auto 2>/dev/null || true
+xfconf-query -c xfwm4 -p /general/unredirect_overlays -s false 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/snap_resist -s true 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/snap_to_border -s true 2>/dev/null || true
 xfconf-query -c xfwm4 -p /general/snap_width -s 48 2>/dev/null || true
