@@ -88,7 +88,9 @@ class BluetoothDialog(Gtk.Window):
         scroll.set_min_content_height(240)
         self.listbox = Gtk.ListBox()
         self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.set_activate_on_single_click(True)
         self.listbox.connect("row-selected", self.on_select)
+        self.listbox.connect("row-activated", self.on_row_activated)
         scroll.add(self.listbox)
         root.pack_start(scroll, True, True, 0)
 
@@ -221,6 +223,12 @@ class BluetoothDialog(Gtk.Window):
         else:
             self.btn_main.set_label("Connect")
             self.btn_unpair.set_sensitive(True)
+
+    def on_row_activated(self, _lb, row):
+        if not row or not hasattr(row, "_dev"):
+            return
+        self.on_select(_lb, row)
+        self.on_main_action(None)
 
     def on_main_action(self, _btn):
         if not self.selected:

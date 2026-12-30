@@ -437,7 +437,7 @@ class UbroidSettings(Gtk.Window):
 
     # ---------------- 2. BLUETOOTH ----------------
     def build_bt_page(self):
-        p = self._page_box("Bluetooth", "Pastikan TWS/speaker dalam mode pairing lalu ketuk Scan Perangkat.")
+        p = self._page_box("Bluetooth", "Ketuk perangkat untuk langsung Pair / Connect (pastikan TWS mode pairing).")
         c = self._card()
         self.b_status = Gtk.Label(xalign=0)
         c.pack_start(self.b_status, False, False, 0)
@@ -458,11 +458,14 @@ class UbroidSettings(Gtk.Window):
         p.pack_start(c, False, False, 0)
 
         scr = Gtk.ScrolledWindow()
-        scr.set_min_content_height(210)
+        scr.set_min_content_height(145)
+        scr.set_max_content_height(210)
         self.b_list = Gtk.ListBox()
+        self.b_list.set_activate_on_single_click(True)
         self.b_list.connect("row-selected", self.on_bt_select)
+        self.b_list.connect("row-activated", self.on_bt_row_activated)
         scr.add(self.b_list)
-        p.pack_start(scr, True, True, 0)
+        p.pack_start(scr, False, False, 0)
 
         cc = self._card()
         self.b_sel_lbl = Gtk.Label(label="Pilih perangkat Bluetooth di atas", xalign=0)
@@ -496,6 +499,12 @@ class UbroidSettings(Gtk.Window):
         self.b_main.set_sensitive(True)
         self.b_main.set_label("Disconnect" if is_c else ("Connect" if is_b else "Pair"))
         self.b_unpair.set_sensitive(is_b)
+
+    def on_bt_row_activated(self, _lb, row):
+        if not row or not hasattr(row, "_dev"):
+            return
+        self.on_bt_select(_lb, row)
+        self.on_bt_main(None)
 
     def on_bt_main(self, _b):
         if not self.bt_sel:

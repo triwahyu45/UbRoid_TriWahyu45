@@ -55,7 +55,7 @@ public class UbroidBridge {
 
     private static Object makeAttr() throws Exception {
         int uid = android.os.Process.myUid();
-        String pkg = (uid == 0) ? "android" : "com.android.shell";
+        String pkg = (uid == 0 || uid == 1000) ? "android" : "com.android.shell";
         Class<?> bCls = Class.forName("android.content.AttributionSource$Builder");
         Object builder = bCls.getConstructor(int.class).newInstance(uid);
         bCls.getMethod("setPackageName", String.class).invoke(builder, pkg);
@@ -150,6 +150,82 @@ public class UbroidBridge {
             }
         } catch (Throwable ignored) {}
         return fallback;
+    }
+
+    /**
+     * MIUI/HyperOS logs the full unredacted MAC of every remote device. Earbuds advertise on BLE with a
+     * different (random) address than their Classic BR/EDR one, and the Classic address never reaches
+     * our callbacks, so pull it from the stack log for this scan window only.
+     */
+    private static void addClassicFromLog(String sinceTs, Map<String, String> names, Map<String, Integer> rssis,
+                                          Map<String, Boolean> bonded, Map<String, String> kinds) {
+        try {
+            Process p = new ProcessBuilder("logcat", "-d", "-v", "brief", "-T", sinceTs,
+                "HyperRemoteDevicesAdapter:D", "*:S").redirectErrorStream(true).start();
+            java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(p.getInputStream()));
+            java.util.regex.Pattern pat = java.util.regex.Pattern.compile(
+                "Remote device name is: (.+?) type = (\\d+) ([0-9A-Fa-f:]{17})");
+            Map<String, String> logNames = new LinkedHashMap<>();
+            String line;
+            while ((line = br.readLine()) != null) {
+                java.util.regex.Matcher m = pat.matcher(line);
+                if (m.find()) logNames.put(m.group(3).toUpperCase(), m.group(1).trim());
+            }
+            p.destroy();
+            synchronized (names) {
+                java.util.Set<String> classicNames = new java.util.HashSet<>();
+                for (Map.Entry<String, String> e : logNames.entrySet()) {
+                    if (!names.containsKey(e.getKey())) {
+                        names.put(e.getKey(), e.getValue());
+                        kinds.put(e.getKey(), "audio");
+                        if (!rssis.containsKey(e.getKey())) rssis.put(e.getKey(), 0);
+                        bonded.put(e.getKey(), false);
+                        classicNames.add(e.getValue());
+                    }
+                }
+                // A name that has a Classic address is the same physical device: hide its BLE twin.
+                java.util.Iterator<Map.Entry<String, String>> it = names.entrySet().iterator();
+                while (it.hasNext()) {
+                    Map.Entry<String, String> e = it.next();
+                    if (classicNames.contains(e.getValue()) && "ble".equals(kinds.get(e.getKey()))) {
+                        it.remove();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    /** Create the bond, then answer the PIN / numeric-comparison request ourselves (no Android dialog). */
+    private static String pairAndConfirm(Object ib, BluetoothDevice dev, Object attr) throws Exception {
+        Class<?> oob = Class.forName("android.bluetooth.OobData");
+        Object started = ib.getClass().getMethod("createBond", BluetoothDevice.class, int.class, oob, oob, AttributionSource.class)
+            .invoke(ib, dev, 0, null, null, attr);
+        if (!Boolean.TRUE.equals(started)) return "{\"ok\":false,\"state\":\"rejected\"}";
+        byte[] pin = "0000".getBytes(StandardCharsets.UTF_8);
+        int state = 11;
+        for (int i = 0; i < 40; i++) { // up to ~20 s
+            try { Thread.sleep(500); } catch (InterruptedException ignored) {}
+            try {
+                Object s = ib.getClass().getMethod("getBondState", BluetoothDevice.class, AttributionSource.class).invoke(ib, dev, attr);
+                if (s instanceof Integer) state = (Integer) s;
+            } catch (Throwable ignored) {}
+            if (state == 12) break;
+            if (state == 10 && i > 2) break;
+            try {
+                ib.getClass().getMethod("setPairingConfirmation", BluetoothDevice.class, boolean.class, AttributionSource.class)
+                    .invoke(ib, dev, true, attr);
+            } catch (Throwable ignored) {}
+            try {
+                ib.getClass().getMethod("setPin", BluetoothDevice.class, boolean.class, int.class, byte[].class, AttributionSource.class)
+                    .invoke(ib, dev, true, pin.length, pin, attr);
+            } catch (Throwable ignored) {}
+        }
+        if (state == 12) {
+            try {
+                ib.getClass().getMethod("connectAllEnabledProfiles", BluetoothDevice.class, AttributionSource.class).invoke(ib, dev, attr);
+            } catch (Throwable ignored) {}
+        }
+        return "{\"ok\":" + (state == 12) + ",\"state\":\"" + (state == 12 ? "bonded" : state == 11 ? "bonding" : "failed") + "\"}";
     }
 
     private static boolean isConnected(Object ib, BluetoothDevice dev, Object attr) {
@@ -370,6 +446,7 @@ public class UbroidBridge {
             }
         } catch (Throwable ignored) {}
 
+        final String sinceTs = new java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(new java.util.Date());
         final Object scanIFinal = scanI;
         final boolean regFinal = reg;
         final boolean startedFinal = started;
@@ -385,6 +462,7 @@ public class UbroidBridge {
             try { ib.getClass().getMethod("cancelDiscovery", AttributionSource.class).invoke(ib, attr); } catch (Throwable ignored) {}
             try { if (regFinal) ctx.unregisterReceiver(rx); } catch (Throwable ignored) {}
 
+            addClassicFromLog(sinceTs, names, rssis, bonded, kinds);
             List<Map.Entry<String, String>> entries;
             synchronized (names) {
                 entries = new ArrayList<>(names.entrySet());
@@ -461,10 +539,7 @@ public class UbroidBridge {
                     break;
                 case "bt_pair":
                     if (args.length < 2 || ib == null) { System.out.println("{\"ok\":false}"); return; }
-                    Class<?> oob = Class.forName("android.bluetooth.OobData");
-                    Object pr = ib.getClass().getMethod("createBond", BluetoothDevice.class, int.class, oob, oob, AttributionSource.class)
-                        .invoke(ib, devFromMac(args[1]), 0 /* TRANSPORT_AUTO */, null, null, attr);
-                    System.out.println("{\"ok\":" + Boolean.TRUE.equals(pr) + "}");
+                    System.out.println(pairAndConfirm(ib, devFromMac(args[1]), attr));
                     break;
                 case "bt_unpair":
                     if (args.length < 2 || ib == null) { System.out.println("{\"ok\":false}"); return; }
@@ -476,7 +551,8 @@ public class UbroidBridge {
                     System.out.println("{\"error\":\"unknown command\"}");
             }
         } catch (Throwable t) {
-            System.out.println("{\"error\":\"" + jsonEsc(t.toString()) + "\"}");
+            Throwable cause = (t.getCause() != null) ? t.getCause() : t;
+            System.out.println("{\"error\":\"" + jsonEsc(cause.toString()) + "\"}");
         }
         System.exit(0);
     }
