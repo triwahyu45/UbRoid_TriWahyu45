@@ -9,7 +9,7 @@ import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GLib
-from _ubroid_gtk import apply_rgba
+from _ubroid_gtk import use_rgba_visual
 
 STATE_FILE = "/tmp/ubroid_android_state.json"
 SCAN_FILE = "/tmp/ubroid_wifi_scan.txt"
@@ -82,7 +82,7 @@ def parse_scans():
 class WifiDialog(Gtk.Window):
     def __init__(self):
         super().__init__(title="Wi-Fi Ubuntu")
-        apply_rgba(self)
+        use_rgba_visual(self)
         self.set_type_hint(Gdk.WindowTypeHint.DIALOG)
         self.set_decorated(False)
         self.set_resizable(False)
