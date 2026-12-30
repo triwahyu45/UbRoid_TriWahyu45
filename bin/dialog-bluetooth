@@ -1,29 +1,21 @@
 #!/usr/bin/env python3
-"""In-Ubuntu Bluetooth Status & Paired Devices Dialog backed by Termux root bridge."""
+"""Pure in-Ubuntu Bluetooth Manager backed by UbroidBridge (Android 16 IBluetooth Binder)."""
 import json
-import re
 import gi
 
 gi.require_version("Gtk", "3.0")
 from gi.repository import Gtk, Gdk, GLib
 from _ubroid_gtk import use_rgba_visual
 
-STATE_FILE = "/tmp/ubroid_android_state.json"
-BONDED_FILE = "/tmp/ubroid_bt_bonded.txt"
+STATE_FILE = "/tmp/ubroid_bt_state.json"
+SCAN_FILE = "/tmp/ubroid_bt_scan.json"
 CMD_FILE = "/sdcard/.ubroid_android_cmd"
 
 
-def read_text(path):
+def read_json(path):
     try:
         with open(path, "r", encoding="utf-8", errors="ignore") as f:
-            return f.read()
-    except Exception:
-        return ""
-
-
-def read_state():
-    try:
-        return json.loads(read_text(STATE_FILE) or "{}")
+            return json.loads(f.read() or "{}")
     except Exception:
         return {}
 
@@ -45,15 +37,17 @@ class BluetoothDialog(Gtk.Window):
         self.set_resizable(False)
         self.set_keep_above(True)
         self.set_border_width(14)
-        self.set_default_size(390, 340)
+        self.set_default_size(430, 480)
         self.connect("key-press-event", self.on_key)
         self.apply_css()
+
+        self.selected = None
 
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.add(root)
 
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        title = Gtk.Label(label="<b>Bluetooth</b>", use_markup=True, xalign=0)
+        title = Gtk.Label(label="<b>Bluetooth (Langsung di Ubuntu)</b>", use_markup=True, xalign=0)
         title.get_style_context().add_class("title")
         hdr.pack_start(title, True, True, 0)
         btn_close = Gtk.Button(label="✕")
@@ -62,67 +56,164 @@ class BluetoothDialog(Gtk.Window):
         hdr.pack_end(btn_close, False, False, 0)
         root.pack_start(hdr, False, False, 0)
 
+        stat_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        stat_card.get_style_context().add_class("card")
         self.lbl_status = Gtk.Label(xalign=0)
-        self.lbl_status.set_line_wrap(True)
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        card.get_style_context().add_class("card")
-        card.pack_start(self.lbl_status, False, False, 0)
-
-        btn_toggle = Gtk.Button(label="Toggle Bluetooth ON/OFF")
-        btn_toggle.get_style_context().add_class("btn-accent")
-        btn_toggle.connect("clicked", lambda *_: (send_cmd("bt_toggle"), GLib.timeout_add(900, lambda: (send_cmd("bt_refresh"), False)[1])))
-        card.pack_start(btn_toggle, False, False, 0)
-        root.pack_start(card, False, False, 0)
-
-        lbl_dev = Gtk.Label(label="<b>Perangkat Tersambung / Paired:</b>", use_markup=True, xalign=0)
-        root.pack_start(lbl_dev, False, False, 0)
+        stat_card.pack_start(self.lbl_status, False, False, 0)
+        t_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_toggle = Gtk.Button(label="Toggle ON/OFF")
+        btn_toggle.get_style_context().add_class("btn")
+        btn_toggle.connect("clicked", lambda *_: (send_cmd("bt_toggle"), GLib.timeout_add(1200, lambda: (send_cmd("bt_status"), False)[1])))
+        btn_scan = Gtk.Button(label="Scan Perangkat")
+        btn_scan.get_style_context().add_class("btn-accent")
+        btn_scan.connect("clicked", self.on_scan)
+        t_row.pack_start(btn_toggle, True, True, 0)
+        t_row.pack_start(btn_scan, True, True, 0)
+        stat_card.pack_start(t_row, False, False, 0)
+        root.pack_start(stat_card, False, False, 0)
 
         scroll = Gtk.ScrolledWindow()
-        scroll.set_min_content_height(110)
-        self.lbl_bonded = Gtk.Label(xalign=0, yalign=0)
-        self.lbl_bonded.set_line_wrap(True)
-        self.lbl_bonded.get_style_context().add_class("dim")
-        b_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        b_card.get_style_context().add_class("card")
-        b_card.pack_start(self.lbl_bonded, True, True, 0)
-        scroll.add(b_card)
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_min_content_height(240)
+        self.listbox = Gtk.ListBox()
+        self.listbox.set_selection_mode(Gtk.SelectionMode.SINGLE)
+        self.listbox.connect("row-selected", self.on_select)
+        scroll.add(self.listbox)
         root.pack_start(scroll, True, True, 0)
 
-        btn_refresh = Gtk.Button(label="Refresh Perangkat")
-        btn_refresh.get_style_context().add_class("btn")
-        btn_refresh.connect("clicked", lambda *_: send_cmd("bt_refresh"))
-        root.pack_start(btn_refresh, False, False, 0)
+        act_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        act_card.get_style_context().add_class("card")
+        self.lbl_sel = Gtk.Label(label="Pilih perangkat di atas untuk Connect / Pair", xalign=0)
+        self.lbl_sel.get_style_context().add_class("dim")
+        act_card.pack_start(self.lbl_sel, False, False, 0)
 
-        send_cmd("bt_refresh")
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        self.btn_main = Gtk.Button(label="Connect")
+        self.btn_main.get_style_context().add_class("btn-accent")
+        self.btn_main.set_sensitive(False)
+        self.btn_main.connect("clicked", self.on_main_action)
+        self.btn_unpair = Gtk.Button(label="Hapus Pair")
+        self.btn_unpair.get_style_context().add_class("btn")
+        self.btn_unpair.set_sensitive(False)
+        self.btn_unpair.connect("clicked", self.on_unpair)
+        btns.pack_start(self.btn_main, True, True, 0)
+        btns.pack_start(self.btn_unpair, False, False, 0)
+        act_card.pack_start(btns, False, False, 0)
+        root.pack_start(act_card, False, False, 0)
+
+        send_cmd("bt_status")
         self.refresh()
         GLib.timeout_add(1600, self.refresh)
 
+    def on_scan(self, _btn):
+        send_cmd("bt_scan")
+        self.lbl_sel.set_text("Memindai perangkat Bluetooth sekitar (~5 detik)...")
+
     def refresh(self):
-        st = read_state()
-        on = bool(st.get("bt_on", False))
-        name = st.get("bt_name") or "Redmi Pad 2"
+        st = read_json(STATE_FILE)
+        on = bool(st.get("on", False))
+        name = st.get("name") or "Redmi Pad 2"
         self.lbl_status.set_markup(
-            f"Status: <b>{'ON (Aktif)' if on else 'OFF (Nonaktif)'}</b>\n"
-            f"Perangkat: <b>{GLib.markup_escape_text(name)}</b>"
+            f"Status: <b>{'ON (Aktif)' if on else 'OFF (Nonaktif)'}</b>  |  <b>{GLib.markup_escape_text(name)}</b>"
         )
-        raw = read_text(BONDED_FILE)
-        devices = []
-        for line in raw.splitlines():
-            s = line.strip()
-            if not s or any(skip in s for skip in (
-                "Bonded devices", "Scan Mode", "SCAN_MODE", "sSnoopLog",
-                "uid/pid=", "app_if:", "AdapterProperties", "Name:",
-            )):
-                continue
-            if re.search(r"([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", s):
-                devices.append(f"• {s}")
-        self.lbl_bonded.set_text("\n".join(devices) if devices else "Belum ada perangkat Bluetooth ter-pair.")
+
+        bonded_list = st.get("bonded") or []
+        bonded_map = {d["mac"]: d for d in bonded_list if isinstance(d, dict) and d.get("mac")}
+        scan_list = (read_json(SCAN_FILE).get("devices") or []) if on else []
+
+        merged = []
+        seen = set()
+        for d in bonded_list:
+            mac = d.get("mac")
+            if mac and mac not in seen:
+                seen.add(mac)
+                merged.append((d.get("name") or mac, mac, True, bool(d.get("connected")), 0))
+        for d in scan_list:
+            mac = d.get("mac")
+            if mac and mac not in seen:
+                seen.add(mac)
+                merged.append((d.get("name") or mac, mac, mac in bonded_map, False, int(d.get("rssi") or 0)))
+
+        cur_mac = self.selected[1] if self.selected else None
+        for ch in self.listbox.get_children():
+            self.listbox.remove(ch)
+
+        if not on:
+            self._add_info_row("Nyalakan Bluetooth lalu ketuk Scan Perangkat.")
+        elif not merged:
+            self._add_info_row("Belum ada perangkat terdeteksi. Ketuk Scan Perangkat.")
+        else:
+            for dname, mac, is_bonded, is_conn, rssi in merged:
+                row = Gtk.ListBoxRow()
+                row._dev = (dname, mac, is_bonded, is_conn)
+                box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+                box.set_margin_top(6)
+                box.set_margin_bottom(6)
+                box.set_margin_start(8)
+                box.set_margin_end(8)
+                badge = " • terhubung" if is_conn else (" • paired" if is_bonded else "")
+                l1 = Gtk.Label(label=f"<b>{GLib.markup_escape_text(dname)}</b>{badge}", use_markup=True, xalign=0)
+                sub = mac if rssi == 0 else f"{rssi} dBm"
+                l2 = Gtk.Label(label=sub, xalign=1)
+                l2.get_style_context().add_class("dim")
+                box.pack_start(l1, True, True, 0)
+                box.pack_end(l2, False, False, 0)
+                row.add(box)
+                self.listbox.add(row)
+                if cur_mac == mac:
+                    self.listbox.select_row(row)
+
+        self.listbox.show_all()
         return True
 
-    def on_pair(self, _btn):
-        send_cmd("unlock_kiosk")
-        send_cmd("open_action:android.settings.BLUETOOTH_SETTINGS")
-        Gtk.main_quit()
+    def _add_info_row(self, text):
+        row = Gtk.ListBoxRow()
+        row.set_selectable(False)
+        lbl = Gtk.Label(label=text, xalign=0)
+        lbl.get_style_context().add_class("dim")
+        lbl.set_margin_top(10)
+        lbl.set_margin_bottom(10)
+        lbl.set_margin_start(8)
+        row.add(lbl)
+        self.listbox.add(row)
+
+    def on_select(self, _lb, row):
+        if not row or not hasattr(row, "_dev"):
+            return
+        dname, mac, is_bonded, is_conn = row._dev
+        self.selected = (dname, mac, is_bonded, is_conn)
+        self.lbl_sel.set_text(f"{dname} ({mac})")
+        self.btn_main.set_sensitive(True)
+        if not is_bonded:
+            self.btn_main.set_label("Pair")
+            self.btn_unpair.set_sensitive(False)
+        elif is_conn:
+            self.btn_main.set_label("Disconnect")
+            self.btn_unpair.set_sensitive(True)
+        else:
+            self.btn_main.set_label("Connect")
+            self.btn_unpair.set_sensitive(True)
+
+    def on_main_action(self, _btn):
+        if not self.selected:
+            return
+        dname, mac, is_bonded, is_conn = self.selected
+        if not is_bonded:
+            send_cmd(f"bt_pair:{mac}")
+            self.lbl_sel.set_text(f"Meminta pairing ke {dname}...")
+        elif is_conn:
+            send_cmd(f"bt_disconnect:{mac}")
+            self.lbl_sel.set_text(f"Memutus {dname}...")
+        else:
+            send_cmd(f"bt_connect:{mac}")
+            self.lbl_sel.set_text(f"Menyambungkan ke {dname}...")
+
+    def on_unpair(self, _btn):
+        if not self.selected:
+            return
+        dname, mac, _b, _c = self.selected
+        send_cmd(f"bt_unpair:{mac}")
+        self.lbl_sel.set_text(f"Menghapus pair {dname}...")
 
     def on_key(self, _w, ev):
         if ev.keyval == Gdk.KEY_Escape:
@@ -138,7 +229,7 @@ class BluetoothDialog(Gtk.Window):
             font-family: 'Ubuntu', sans-serif;
         }
         .title { font-size: 12pt; color: #ffffff; }
-        .dim { color: #c4c4d0; font-size: 9.5pt; }
+        .dim { color: #b8b8c6; font-size: 9pt; }
         .card {
             background-color: rgba(255, 255, 255, 0.06);
             border: 1px solid rgba(255, 255, 255, 0.10);
@@ -148,7 +239,7 @@ class BluetoothDialog(Gtk.Window):
         .btn, .btn-accent {
             border: none;
             border-radius: 8px;
-            padding: 7px 12px;
+            padding: 6px 12px;
             font-weight: 700;
             color: #ffffff;
             background-color: #3a3542;
@@ -156,6 +247,8 @@ class BluetoothDialog(Gtk.Window):
         .btn:hover { background-color: #4d4658; }
         .btn-accent { background-color: #e95420; }
         .btn-accent:hover { background-color: #ff6933; }
+        list, row { background-color: transparent; color: #f5f5f7; border-radius: 8px; }
+        row:selected { background-color: rgba(233, 84, 32, 0.35); }
         """
         prov = Gtk.CssProvider()
         prov.load_from_data(css)
