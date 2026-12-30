@@ -1,0 +1,18 @@
+#!/bin/bash
+# Smart Low-Memory + Hybrid Mali-G57 WebGL (EGL/VirGL Vulkan) Firefox Launcher
+export MALLOC_ARENA_MAX=2
+export MOZ_USE_XINPUT2=1
+
+if [ -S /tmp/virgl_sock/.virgl_test ]; then
+  export MOZ_X11_EGL=1
+  export GALLIUM_DRIVER=virpipe
+  export VTEST_SOCKET_NAME=/tmp/virgl_sock/.virgl_test
+  export MESA_GL_VERSION_OVERRIDE=4.0
+fi
+
+avail_kb=$(awk '/MemAvailable/ {print $2}' /proc/meminfo 2>/dev/null)
+if [ -n "$avail_kb" ] && [ "$avail_kb" -lt 400000 ]; then
+  sync
+fi
+
+exec /usr/bin/firefox "$@"

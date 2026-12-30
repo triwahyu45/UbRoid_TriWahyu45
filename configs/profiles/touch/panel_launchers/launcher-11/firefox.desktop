@@ -1,9 +1,8 @@
 [Desktop Entry]
 Version=1.0
 Type=Application
-Name=Firefox Web Browser
-Comment=Browse the World Wide Web
-Exec=/usr/local/bin/smart-launch "firefox|Navigator" firefox
-Icon=firefox
+Name=Google Chrome
+Exec=/usr/local/bin/google-chrome %U
+Icon=/opt/google/chrome/product_logo_128.png
 Terminal=false
 Categories=Network;WebBrowser;

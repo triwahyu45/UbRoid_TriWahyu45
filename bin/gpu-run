@@ -1,0 +1,8 @@
+#!/bin/bash
+# Run any Linux app on Android's Mali-G57 GPU via VirGL Vulkan (multi-client)
+if [ -S /tmp/virgl_sock/.virgl_test ]; then
+  export GALLIUM_DRIVER=virpipe
+  export VTEST_SOCKET_NAME=/tmp/virgl_sock/.virgl_test
+  export MESA_GL_VERSION_OVERRIDE=4.0
+fi
+exec "$@"

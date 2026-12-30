@@ -1,0 +1,20 @@
+#!/bin/bash
+# Official Google Chrome ARM64 + Mali-G57 MC2 (VirGL Vulkan / ANGLE OpenGL 4.0)
+export MALLOC_ARENA_MAX=2
+GPU_FLAGS=""
+if [ -S /tmp/virgl_sock/.virgl_test ]; then
+  export GALLIUM_DRIVER=virpipe
+  export VTEST_SOCKET_NAME=/tmp/virgl_sock/.virgl_test
+  export MESA_GL_VERSION_OVERRIDE=4.0
+  export MESA_GLSL_VERSION_OVERRIDE=400
+  GPU_FLAGS="--ignore-gpu-blocklist --enable-webgl --use-gl=angle --use-angle=gl --use-cmd-decoder=passthrough --disable-gpu-rasterization"
+fi
+exec /usr/bin/google-chrome-stable \
+  --no-sandbox \
+  --test-type \
+  --disable-dev-shm-usage \
+  --disable-gpu-sandbox \
+  --no-first-run \
+  --enable-features=TabDiscard \
+  $GPU_FLAGS \
+  "$@"

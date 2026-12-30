@@ -1,0 +1,5 @@
+/* Hide only the Android-kernel namespace/sandbox notice bars (keep all other alerts visible) */
+notification-message[value="sandbox-content-disabled"],
+notification-message[value="sandbox-unprivileged-namespaces"] {
+    display: none !important;
+}
