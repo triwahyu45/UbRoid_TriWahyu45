@@ -1,6 +1,8 @@
 #!/bin/bash
 # Official Google Chrome ARM64 + Mali-G57 MC2 (VirGL Vulkan / ANGLE OpenGL 4.0)
 export MALLOC_ARENA_MAX=2
+export PULSE_SERVER="${PULSE_SERVER:-tcp:127.0.0.1:4713}"
+export PULSE_LATENCY_MSEC="${PULSE_LATENCY_MSEC:-60}"
 if [ -z "$DBUS_SESSION_BUS_ADDRESS" ]; then
   DBUS_FILE=$(ls -t /root/.dbus/session-bus/* 2>/dev/null | head -n 1)
   if [ -n "$DBUS_FILE" ] && [ -r "$DBUS_FILE" ]; then
