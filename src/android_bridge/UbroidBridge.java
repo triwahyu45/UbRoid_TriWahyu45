@@ -1,22 +1,31 @@
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothDevice;
+import android.bluetooth.le.ScanResult;
+import android.bluetooth.le.ScanSettings;
 import android.content.AttributionSource;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.os.Binder;
+import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
-import java.lang.reflect.Method;
+import android.os.Parcel;
+import android.os.WorkSource;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * UbroidBridge: Direct IBluetoothManager / IBluetooth Binder bridge for Android 16.
- * Allows Ubuntu GTK3 dialog-bluetooth to list, scan, pair, connect, disconnect, and
- * unpair Bluetooth devices silently in Android background with zero Android UI popups.
+ * UbroidBridge: Direct IBluetoothManager / IBluetooth / IBluetoothScan Binder bridge for Android 16.
+ * Allows Ubuntu GTK3 dialog-bluetooth to list, scan (Classic + BLE), pair, connect, disconnect,
+ * and unpair Bluetooth devices silently in Android background with zero Android UI popups.
  */
 public class UbroidBridge {
     private static String jsonEsc(String s) {
@@ -68,6 +77,17 @@ public class UbroidBridge {
         return new Object[]{ibm, ib};
     }
 
+    private static BluetoothDevice devFromMac(String mac) throws Exception {
+        String upper = mac.trim().toUpperCase();
+        try {
+            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
+            if (ad != null) return ad.getRemoteDevice(upper);
+        } catch (Throwable ignored) {}
+        Constructor<BluetoothDevice> ctor = BluetoothDevice.class.getDeclaredConstructor(String.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(upper);
+    }
+
     private static String remoteName(Object ib, BluetoothDevice dev, Object attr) {
         try {
             Object n = ib.getClass().getMethod("getRemoteName", BluetoothDevice.class, AttributionSource.class)
@@ -84,6 +104,27 @@ public class UbroidBridge {
             return (st instanceof Integer) && ((Integer) st) > 0;
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    private static void recordDevice(
+        Map<String, String> names,
+        Map<String, Integer> rssis,
+        Map<String, Boolean> bonded,
+        String mac,
+        String name,
+        int rssi
+    ) {
+        if (mac == null || mac.isEmpty() || "00:00:00:00:00:00".equals(mac)) return;
+        String cleanName = (name != null && !name.trim().isEmpty()) ? name.trim() : mac;
+        synchronized (names) {
+            String prev = names.get(mac);
+            if (prev == null || (prev.equals(mac) && !cleanName.equals(mac))) {
+                names.put(mac, cleanName);
+            }
+            if (rssi != 0) rssis.put(mac, rssi);
+            else if (!rssis.containsKey(mac)) rssis.put(mac, 0);
+            if (!bonded.containsKey(mac)) bonded.put(mac, false);
         }
     }
 
@@ -156,6 +197,7 @@ public class UbroidBridge {
             }
         } catch (Throwable ignored) {}
 
+        // 1. Classic BT discovery receiver (uses RECEIVER_EXPORTED=2 on Android 14+)
         BroadcastReceiver rx = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {
@@ -163,80 +205,144 @@ public class UbroidBridge {
                 try {
                     BluetoothDevice d = intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
                     short rssi = intent.getShortExtra(BluetoothDevice.EXTRA_RSSI, (short) 0);
+                    String extraName = intent.getStringExtra(BluetoothDevice.EXTRA_NAME);
                     if (d == null) return;
-                    String mac = d.getAddress();
-                    String nm = remoteName(ib, d, attr);
-                    synchronized (names) {
-                        if (!names.containsKey(mac) || (names.get(mac).equals(mac) && !nm.equals(mac))) {
-                            names.put(mac, nm);
-                        }
-                        rssis.put(mac, (int) rssi);
-                        if (!bonded.containsKey(mac)) bonded.put(mac, false);
-                    }
+                    String nm = (extraName != null && !extraName.trim().isEmpty())
+                        ? extraName.trim() : remoteName(ib, d, attr);
+                    recordDevice(names, rssis, bonded, d.getAddress(), nm, (int) rssi);
                 } catch (Throwable ignored) {}
             }
         };
         boolean reg = false;
         boolean started = false;
         try {
-            ctx.registerReceiver(rx, new IntentFilter(BluetoothDevice.ACTION_FOUND));
+            IntentFilter filter = new IntentFilter(BluetoothDevice.ACTION_FOUND);
+            try {
+                ctx.registerReceiver(rx, filter, 2 /* Context.RECEIVER_EXPORTED */);
+            } catch (Throwable t) {
+                ctx.registerReceiver(rx, filter);
+            }
             reg = true;
             started = Boolean.TRUE.equals(ib.getClass()
                 .getMethod("startDiscovery", AttributionSource.class).invoke(ib, attr));
         } catch (Throwable ignored) {}
 
-        // Also run BLE scanner via BluetoothAdapter if available
-        android.bluetooth.le.BluetoothLeScanner ble = null;
-        android.bluetooth.le.ScanCallback bleCb = null;
+        // 2. Direct Android 16 IBluetoothScan Binder callback (bypasses null getDefaultAdapter())
+        Object scanI = null;
+        final int[] scannerId = {-1};
         try {
-            BluetoothAdapter ad = BluetoothAdapter.getDefaultAdapter();
-            if (ad != null) {
-                ble = ad.getBluetoothLeScanner();
-                if (ble != null) {
-                    bleCb = new android.bluetooth.le.ScanCallback() {
-                        @Override
-                        public void onScanResult(int t, android.bluetooth.le.ScanResult res) {
-                            try {
-                                BluetoothDevice d = res.getDevice();
-                                if (d == null) return;
-                                String mac = d.getAddress();
-                                String nm = remoteName(ib, d, attr);
-                                synchronized (names) {
-                                    if (!names.containsKey(mac) || (names.get(mac).equals(mac) && !nm.equals(mac))) {
-                                        names.put(mac, nm);
-                                    }
-                                    rssis.put(mac, res.getRssi());
-                                    if (!bonded.containsKey(mac)) bonded.put(mac, false);
-                                }
-                            } catch (Throwable ignored) {}
-                        }
-                    };
-                    ble.startScan(bleCb);
+            IBinder scanB = (IBinder) ib.getClass().getMethod("getBluetoothScan").invoke(ib);
+            if (scanB != null) {
+                final Object scanObj = Class.forName("android.bluetooth.IBluetoothScan$Stub")
+                    .getMethod("asInterface", IBinder.class).invoke(null, scanB);
+                scanI = scanObj;
+                Class<?> iscCls = Class.forName("android.bluetooth.le.IScannerCallback");
+                Class<?> iscStub = Class.forName("android.bluetooth.le.IScannerCallback$Stub");
+                int txReg = 1, txRes = 2, txBatch = 3;
+                for (Field f : iscStub.getDeclaredFields()) {
+                    f.setAccessible(true);
+                    String fn = f.getName();
+                    if (fn.contains("onScannerRegistered")) txReg = f.getInt(null);
+                    else if (fn.contains("onScanResult")) txRes = f.getInt(null);
+                    else if (fn.contains("onBatchScanResults")) txBatch = f.getInt(null);
                 }
+                final int cReg = txReg, cRes = txRes, cBatch = txBatch;
+                Binder rawCb = new Binder() {
+                    @Override
+                    protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) {
+                        try {
+                            if (code == INTERFACE_TRANSACTION) {
+                                reply.writeString("android.bluetooth.le.IScannerCallback");
+                                return true;
+                            }
+                            data.enforceInterface("android.bluetooth.le.IScannerCallback");
+                            if (code == cReg) {
+                                int status = data.readInt();
+                                int sid = data.readInt();
+                                scannerId[0] = sid;
+                                if (status == 0 && sid > 0) {
+                                    ScanSettings ss = new ScanSettings.Builder()
+                                        .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build();
+                                    scanObj.getClass().getMethod(
+                                        "startScan", int.class, ScanSettings.class, List.class, AttributionSource.class
+                                    ).invoke(scanObj, sid, ss, Collections.emptyList(), attr);
+                                }
+                            } else if (code == cRes) {
+                                if (data.readInt() != 0) {
+                                    ScanResult sr = ScanResult.CREATOR.createFromParcel(data);
+                                    if (sr != null && sr.getDevice() != null) {
+                                        String rn = (sr.getScanRecord() != null) ? sr.getScanRecord().getDeviceName() : null;
+                                        String nm = (rn != null && !rn.trim().isEmpty())
+                                            ? rn.trim() : remoteName(ib, sr.getDevice(), attr);
+                                        recordDevice(names, rssis, bonded, sr.getDevice().getAddress(), nm, sr.getRssi());
+                                    }
+                                }
+                            } else if (code == cBatch) {
+                                List<ScanResult> list = data.createTypedArrayList(ScanResult.CREATOR);
+                                if (list != null) {
+                                    for (ScanResult sr : list) {
+                                        if (sr != null && sr.getDevice() != null) {
+                                            String rn = (sr.getScanRecord() != null) ? sr.getScanRecord().getDeviceName() : null;
+                                            String nm = (rn != null && !rn.trim().isEmpty())
+                                                ? rn.trim() : remoteName(ib, sr.getDevice(), attr);
+                                            recordDevice(names, rssis, bonded, sr.getDevice().getAddress(), nm, sr.getRssi());
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (Throwable ignored) {}
+                        return true;
+                    }
+                };
+                Object iscProxy = iscStub.getMethod("asInterface", IBinder.class).invoke(null, rawCb);
+                scanObj.getClass().getMethod("registerScanner", iscCls, WorkSource.class, AttributionSource.class)
+                    .invoke(scanObj, iscProxy, null, attr);
             }
         } catch (Throwable ignored) {}
 
-        final android.bluetooth.le.BluetoothLeScanner bleFinal = ble;
-        final android.bluetooth.le.ScanCallback bleCbFinal = bleCb;
+        final Object scanIFinal = scanI;
         final boolean regFinal = reg;
         final boolean startedFinal = started;
         Runnable finish = () -> {
-            try { if (bleFinal != null && bleCbFinal != null) bleFinal.stopScan(bleCbFinal); } catch (Throwable ignored) {}
+            try {
+                if (scanIFinal != null && scannerId[0] > 0) {
+                    scanIFinal.getClass().getMethod("stopScan", int.class, AttributionSource.class)
+                        .invoke(scanIFinal, scannerId[0], attr);
+                    scanIFinal.getClass().getMethod("unregisterScanner", int.class, AttributionSource.class)
+                        .invoke(scanIFinal, scannerId[0], attr);
+                }
+            } catch (Throwable ignored) {}
             try { ib.getClass().getMethod("cancelDiscovery", AttributionSource.class).invoke(ib, attr); } catch (Throwable ignored) {}
             try { if (regFinal) ctx.unregisterReceiver(rx); } catch (Throwable ignored) {}
+
+            List<Map.Entry<String, String>> entries;
+            synchronized (names) {
+                entries = new ArrayList<>(names.entrySet());
+            }
+            // Sort: bonded first, then named devices before raw MACs, then strongest RSSI
+            entries.sort((a, b) -> {
+                boolean ba = Boolean.TRUE.equals(bonded.get(a.getKey()));
+                boolean bb = Boolean.TRUE.equals(bonded.get(b.getKey()));
+                if (ba != bb) return ba ? -1 : 1;
+                boolean na = !a.getValue().equalsIgnoreCase(a.getKey());
+                boolean nb = !b.getValue().equalsIgnoreCase(b.getKey());
+                if (na != nb) return na ? -1 : 1;
+                int ra = rssis.getOrDefault(a.getKey(), -127);
+                int rb = rssis.getOrDefault(b.getKey(), -127);
+                return Integer.compare(rb, ra);
+            });
+
             StringBuilder sb = new StringBuilder();
             sb.append("{\"on\":true,\"started\":").append(startedFinal).append(",\"devices\":[");
             boolean first = true;
-            synchronized (names) {
-                for (Map.Entry<String, String> e : names.entrySet()) {
-                    if (!first) sb.append(',');
-                    first = false;
-                    String mac = e.getKey();
-                    sb.append("{\"name\":\"").append(jsonEsc(e.getValue()))
-                      .append("\",\"mac\":\"").append(jsonEsc(mac))
-                      .append("\",\"rssi\":").append(rssis.getOrDefault(mac, 0))
-                      .append(",\"bonded\":").append(Boolean.TRUE.equals(bonded.get(mac))).append('}');
-                }
+            for (Map.Entry<String, String> e : entries) {
+                if (!first) sb.append(',');
+                first = false;
+                String mac = e.getKey();
+                sb.append("{\"name\":\"").append(jsonEsc(e.getValue()))
+                  .append("\",\"mac\":\"").append(jsonEsc(mac))
+                  .append("\",\"rssi\":").append(rssis.getOrDefault(mac, 0))
+                  .append(",\"bonded\":").append(Boolean.TRUE.equals(bonded.get(mac))).append('}');
             }
             sb.append("]}");
             System.out.println(sb.toString());
@@ -244,16 +350,12 @@ public class UbroidBridge {
         };
         final Looper looper = Looper.myLooper();
         if (looper != null) {
-            new android.os.Handler(looper).postDelayed(finish, secs * 1000L);
+            new Handler(looper).postDelayed(finish, secs * 1000L);
             Looper.loop();
         } else {
             Thread.sleep(secs * 1000L);
             finish.run();
         }
-    }
-
-    private static BluetoothDevice devFromMac(String mac) {
-        return BluetoothAdapter.getDefaultAdapter().getRemoteDevice(mac.toUpperCase());
     }
 
     public static void main(String[] args) {
@@ -269,7 +371,7 @@ public class UbroidBridge {
                     printStatus(ibm, ib, attr);
                     break;
                 case "bt_scan":
-                    int secs = (args.length > 1) ? Integer.parseInt(args[1]) : 5;
+                    int secs = (args.length > 1) ? Integer.parseInt(args[1]) : 6;
                     doScan(ctx, ibm, ib, attr, Math.max(2, Math.min(12, secs)));
                     break;
                 case "bt_connect":

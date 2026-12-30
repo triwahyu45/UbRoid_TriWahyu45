@@ -115,7 +115,7 @@ class UbuntuControlCenter(Gtk.Window):
             title="Wi-Fi",
             detail=self.get_wifi_info(),
             btn_text="Pengaturan Wi-Fi",
-            action=lambda: self.launch_android_settings("android.settings.WIFI_SETTINGS")
+            action=lambda: subprocess.Popen(["/usr/local/bin/dialog-wifi"])
         )
         grid.attach(wifi_card, 0, 0, 1, 1)
 
@@ -125,7 +125,7 @@ class UbuntuControlCenter(Gtk.Window):
             title="Bluetooth",
             detail=self.get_bt_info(),
             btn_text="Pengaturan BT",
-            action=lambda: self.launch_android_settings("android.settings.BLUETOOTH_SETTINGS")
+            action=lambda: subprocess.Popen(["/usr/local/bin/dialog-bluetooth"])
         )
         grid.attach(bt_card, 1, 0, 1, 1)
 

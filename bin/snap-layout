@@ -280,9 +280,13 @@ class SnapLayoutPopup(Gtk.Window):
             ("split-3", "◫  Split 3 Jendela\n  (1 Kiri + 2 Kanan)", 0, 1),
             ("split-4", "⊞  Split 4 Grid\n   (2x2 Empat Sudut)", 1, 1),
             ("maximize", "⬜  Maximize Penuh\n    (Layar Penuh)", 2, 1),
-            ("left-half", "◀  Jendela Aktif\n    ke Setengah Kiri", 0, 2),
-            ("right-half", "▶  Jendela Aktif\n   ke Setengah Kanan", 1, 2),
-            ("center", "▣  Jendela Aktif\n    Rapi di Tengah", 2, 2),
+            ("left-half", "◀  Setengah Kiri", 0, 2),
+            ("right-half", "▶  Setengah Kanan", 1, 2),
+            ("center", "▣  Rapi di Tengah", 2, 2),
+            ("top-left", "↖  Sudut Kiri Atas", 0, 3),
+            ("top-right", "↗  Sudut Kanan Atas", 1, 3),
+            ("bottom-left", "↙  Sudut Kiri Bawah", 2, 3),
+            ("bottom-right", "↘  Sudut Kanan Bawah", 1, 4),
         ]
 
         for mode, text, col, row in layouts:

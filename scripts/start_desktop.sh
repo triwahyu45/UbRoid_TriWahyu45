@@ -72,6 +72,11 @@ pkill -f "/usr/local/bin/usb-tether-watcher" 2>/dev/null || true
 /usr/local/bin/usb-tether-watcher &
 USB_TETHER_PID=$!
 
+# Start Dynamic Edge & 4-Corner Snap Watcher
+pkill -f "/usr/local/bin/snap-edge-watcher" 2>/dev/null || true
+/usr/local/bin/snap-edge-watcher &
+SNAP_WATCHER_PID=$!
+
 cleanup_on_exit() {
     kill "$BOUNDS_LIMITER_PID" 2>/dev/null || true
     pkill -f "/usr/local/bin/window-bounds-limiter" 2>/dev/null || true

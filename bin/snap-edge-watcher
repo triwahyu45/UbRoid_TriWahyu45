@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Zero-Subprocess X11 Window Edge-Drag Watcher using pure in-memory GdkX11.
-Eliminates subprocess spawning in PRoot (preventing Android 32 phantom process limit).
+Dynamic Zero-Subprocess X11 Window Edge & 4-Corner Snap Watcher using GdkX11.
+Reads live _NET_WORKAREA so edge & corner snap work at any resolution/DPI.
 """
 import os
+import re
 import subprocess
 import time
 
@@ -33,6 +34,16 @@ class EdgeWatcher:
         except Exception:
             return -1, -1
 
+    def get_workarea(self):
+        try:
+            mon = self.display.get_primary_monitor() or self.display.get_monitor(0)
+            if mon:
+                wa = mon.get_workarea()
+                return wa.x, wa.y, wa.width, wa.height
+        except Exception:
+            pass
+        return 0, 36, self.screen.get_width(), max(400, self.screen.get_height() - 100)
+
     def tick(self):
         now = time.time()
         if now < self.cooldown_until:
@@ -53,14 +64,16 @@ class EdgeWatcher:
                 Gdk.WindowTypeHint.DESKTOP,
                 Gdk.WindowTypeHint.POPUP_MENU,
                 Gdk.WindowTypeHint.UTILITY,
+                Gdk.WindowTypeHint.DIALOG,
             ):
+                self.dragging = False
                 return True
 
             xid = win.get_xid()
-            _, wx, wy = win.get_origin()
+            _, wx_pos, wy_pos = win.get_origin()
             ww = win.get_width()
             wh = win.get_height()
-            geo = (wx, wy, ww, wh)
+            geo = (wx_pos, wy_pos, ww, wh)
 
             if xid == self.last_xid and self.last_geo is not None:
                 dx = abs(geo[0] - self.last_geo[0])
@@ -68,21 +81,51 @@ class EdgeWatcher:
                 dw = abs(geo[2] - self.last_geo[2])
                 dh = abs(geo[3] - self.last_geo[3])
 
-                if (dx > 3 or dy > 3) and dw < 5 and dh < 5:
+                if (dx > 4 or dy > 4) and dw < 8 and dh < 8:
                     self.dragging = True
                     self.last_move_time = now
                 elif self.dragging and (now - self.last_move_time) >= 0.25:
                     self.dragging = False
                     px, py = self.get_pointer_xy()
-                    if (py <= 48 or wy <= 42) and 300 <= px <= 1150 and ww < 1300:
-                        subprocess.Popen(["/usr/local/bin/snap-layout", "--popup"])
-                        self.cooldown_until = now + 2.0
-                    elif px >= 1432 and 100 <= py <= 820 and ww < 1300:
-                        subprocess.Popen(["/usr/local/bin/snap-layout", "right-half"])
-                        self.cooldown_until = now + 1.5
-                    elif px <= 24 and 100 <= py <= 820 and ww < 1300:
-                        subprocess.Popen(["/usr/local/bin/snap-layout", "left-half"])
-                        self.cooldown_until = now + 1.5
+                    ax, ay, aw, ah = self.get_workarea()
+                    if px < 0 or py < 0 or aw < 400 or ah < 300:
+                        self.last_xid = xid
+                        self.last_geo = geo
+                        return True
+
+                    # Generous tablet-friendly touch hotzones
+                    edge_x = max(48, int(aw * 0.045))
+                    edge_y = max(48, int(ah * 0.06))
+                    corner_x = max(140, int(aw * 0.12))
+                    corner_y = max(140, int(ah * 0.16))
+
+                    near_left = px <= ax + corner_x
+                    near_right = px >= ax + aw - corner_x
+                    near_top = py <= ay + corner_y
+                    near_bottom = py >= ay + ah - corner_y
+
+                    action = None
+                    # 1. Check 4 corners first (most specific)
+                    if (px <= ax + edge_x or py <= ay + edge_y) and near_left and near_top:
+                        action = "top-left"
+                    elif (px >= ax + aw - edge_x or py <= ay + edge_y) and near_right and near_top:
+                        action = "top-right"
+                    elif (px <= ax + edge_x or py >= ay + ah - edge_y) and near_left and near_bottom:
+                        action = "bottom-left"
+                    elif (px >= ax + aw - edge_x or py >= ay + ah - edge_y) and near_right and near_bottom:
+                        action = "bottom-right"
+                    # 2. Check left / right halves
+                    elif px <= ax + edge_x:
+                        action = "left-half"
+                    elif px >= ax + aw - edge_x:
+                        action = "right-half"
+                    # 3. Check top-center snap layout popup
+                    elif py <= ay + edge_y and (ax + aw * 0.22) <= px <= (ax + aw * 0.78):
+                        action = "--popup"
+
+                    if action:
+                        subprocess.Popen(["/usr/local/bin/snap-layout", action])
+                        self.cooldown_until = now + 1.2
 
             self.last_xid = xid
             self.last_geo = geo
@@ -93,9 +136,8 @@ class EdgeWatcher:
 
 def main():
     watcher = EdgeWatcher()
-    GLib.timeout_add(220, watcher.tick)
-    loop = GLib.MainLoop()
-    loop.run()
+    GLib.timeout_add(180, watcher.tick)
+    GLib.MainLoop().run()
 
 
 if __name__ == "__main__":

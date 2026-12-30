@@ -46,15 +46,22 @@ class BluetoothDialog(Gtk.Window):
         root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         self.add(root)
 
+        hdr_eb = Gtk.EventBox()
+        hdr_eb.set_visible_window(False)
+        hdr_eb.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        hdr_eb.connect("button-press-event", self.on_drag_start)
         hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        title = Gtk.Label(label="<b>Bluetooth (Langsung di Ubuntu)</b>", use_markup=True, xalign=0)
+        title = Gtk.Label(label="<b>⋮⋮  Bluetooth (Langsung di Ubuntu)</b>", use_markup=True, xalign=0)
         title.get_style_context().add_class("title")
         hdr.pack_start(title, True, True, 0)
         btn_close = Gtk.Button(label="✕")
         btn_close.get_style_context().add_class("btn")
         btn_close.connect("clicked", lambda *_: Gtk.main_quit())
         hdr.pack_end(btn_close, False, False, 0)
-        root.pack_start(hdr, False, False, 0)
+        hdr_eb.add(hdr)
+        root.pack_start(hdr_eb, False, False, 0)
+        self.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
+        self.connect("button-press-event", self.on_drag_start)
 
         stat_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         stat_card.get_style_context().add_class("card")
@@ -214,6 +221,12 @@ class BluetoothDialog(Gtk.Window):
         dname, mac, _b, _c = self.selected
         send_cmd(f"bt_unpair:{mac}")
         self.lbl_sel.set_text(f"Menghapus pair {dname}...")
+
+    def on_drag_start(self, _w, ev):
+        if ev.button == 1:
+            self.begin_move_drag(ev.button, int(ev.x_root), int(ev.y_root), ev.time)
+            return True
+        return False
 
     def on_key(self, _w, ev):
         if ev.keyval == Gdk.KEY_Escape:

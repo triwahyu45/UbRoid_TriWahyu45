@@ -214,7 +214,7 @@ class UbroidSettings(Gtk.Window):
 
     def _page_box(self, heading, sub=""):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        h = Gtk.Label(label=f"<b>{heading}</b>", use_markup=True, xalign=0)
+        h = Gtk.Label(label=f"<b>{GLib.markup_escape_text(heading)}</b>", use_markup=True, xalign=0)
         h.get_style_context().add_class("page-title")
         box.pack_start(h, False, False, 0)
         if sub:
@@ -481,7 +481,7 @@ class UbroidSettings(Gtk.Window):
             ("Window Manager", "xfwm4-settings"),
             ("Keyboard Layout", "xfce4-keyboard-settings"),
             ("Mouse & Touchpad", "xfce4-mouse-settings"),
-            ("Semua Setelan XFCE", "xfce4-settings-manager"),
+            ("Semua Setelan XFCE", "/usr/bin/xfce4-settings-manager"),
             ("Tentang UbRoid", "/usr/local/bin/dialog-about"),
         ]
         for i, (lbl, cmd) in enumerate(apps):
