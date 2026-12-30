@@ -137,7 +137,9 @@ SCALE=$(( (DENSITY * 100) / 160 ))
     --es swipeUpAction "toggle soft keyboard" \
     --es backButtonAction "toggle soft keyboard" \
     --es swipeDownAction "toggle additional key bar" \
-    --es notificationButton0Action "toggle soft keyboard" >/dev/null 2>&1 || true
+    --es notificationButton0Action "toggle soft keyboard" \
+    --es volumeUpAction "send volume up" \
+    --es volumeDownAction "send volume down" >/dev/null 2>&1 || true
 
 am start -n com.termux.x11/com.termux.x11.MainActivity >/dev/null 2>&1 || true
 

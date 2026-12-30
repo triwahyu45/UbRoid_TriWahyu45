@@ -106,8 +106,8 @@ fi
   --es backButtonAction "toggle soft keyboard" \
   --es swipeDownAction "toggle additional key bar" \
   --es notificationButton0Action "toggle soft keyboard" \
-  --es volumeUpAction "no action" \
-  --es volumeDownAction "no action" \
+  --es volumeUpAction "send volume up" \
+  --es volumeDownAction "send volume down" \
   --es mediaKeysAction "send media action" 2>/dev/null
 
 # 6. Jalankan Termux-X11 display server
